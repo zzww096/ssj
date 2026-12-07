@@ -20,7 +20,7 @@ export interface AiRouteResult {
 }
 
 const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash';
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.1-flash-lite'];
 
 function classifyWorkersAiError(err: unknown): string {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -47,10 +47,27 @@ function extractStatusCode(err: unknown): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+function extractSafeDetail(err: unknown, apiKey?: string): string {
+  let rawMsg = err instanceof Error ? err.message : String(err);
+  if (apiKey) {
+    rawMsg = rawMsg.split(apiKey).join('***');
+  }
+  try {
+    const parsed = JSON.parse(rawMsg) as {
+      error?: { message?: string; status?: string };
+    };
+    if (parsed?.error?.message) {
+      rawMsg = parsed.error.message;
+    }
+  } catch {
+    // rawMsg is plain text, keep as is
+  }
+  return rawMsg.replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
 function classifyGeminiError(err: unknown, apiKey?: string): string {
-  const rawMsg = err instanceof Error ? err.message : String(err);
-  const safeMsg = apiKey ? rawMsg.split(apiKey).join('***') : rawMsg;
-  const lower = safeMsg.toLowerCase();
+  const safeDetail = extractSafeDetail(err, apiKey);
+  const lower = safeDetail.toLowerCase();
   const status = extractStatusCode(err);
 
   if (
@@ -62,17 +79,16 @@ function classifyGeminiError(err: unknown, apiKey?: string): string {
     lower.includes('unauthenticated') ||
     lower.includes('permission_denied')
   ) {
-    return `Gemini API Key 无效或无权限（HTTP ${status ?? 403}）`;
+    return `Gemini API Key 无效或无权限（HTTP ${status ?? 403}${safeDetail ? `：${safeDetail}` : ''}）`;
   }
   if (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
-    return 'Gemini API 额度已超限（HTTP 429）';
+    return `Gemini API 额度已超限（HTTP 429${safeDetail ? `：${safeDetail}` : ''}）`;
   }
   if (status === 404 || lower.includes('not_found') || lower.includes('not found')) {
-    return '请求的 Gemini 模型暂不可用（HTTP 404）';
+    return `请求的 Gemini 模型暂不可用（HTTP 404${safeDetail ? `：${safeDetail}` : ''}）`;
   }
-  const shortDetail = safeMsg.replace(/\s+/g, ' ').trim().slice(0, 100);
-  return shortDetail
-    ? `Gemini 调用失败：${shortDetail}`
+  return safeDetail
+    ? `Gemini 调用失败：${safeDetail}`
     : 'Gemini 服务暂时不可用';
 }
 
@@ -109,7 +125,7 @@ async function invokeGeminiViaRest(
   messages: AiChatTurn[]
 ): Promise<{ ok: true; text: string } | { ok: false; status?: number; message: string }> {
   const endpoint = isVertexExpress
-    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`
+    ? `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${encodeURIComponent(model)}:generateContent`
     : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const payload: Record<string, unknown> = {
@@ -172,7 +188,7 @@ async function callGeminiModel(
   const trimmedKey = apiKey.trim();
   const isVertexExpress = trimmedKey.startsWith('AQ.');
 
-  const tryModels = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+  const tryModels = [PRIMARY_GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS];
 
   let lastErr: unknown;
   for (const model of tryModels) {
@@ -211,13 +227,18 @@ async function callGeminiModel(
       const status = extractStatusCode(sdkErr);
       const errStr = sdkErr instanceof Error ? sdkErr.message.toLowerCase() : '';
 
-      // If 404 NOT_FOUND for model alias on public endpoint, try fallback model
-      if (status === 404 || errStr.includes('not_found') || errStr.includes('not found')) {
+      // If 403/404 for model alias on public endpoint, try fallback public models before failing
+      if (
+        status === 404 ||
+        status === 403 ||
+        errStr.includes('not_found') ||
+        errStr.includes('not found')
+      ) {
         continue;
       }
 
-      // If HTTP error (400/401/403/429), don't mask with REST retry unless runtime SDK failed
-      if (status === 400 || status === 401 || status === 403 || status === 429) {
+      // If hard auth/quota HTTP error (400/401/429), surface immediately
+      if (status === 400 || status === 401 || status === 429) {
         return { ok: false, reason: classifyGeminiError(sdkErr, trimmedKey) };
       }
 
@@ -233,16 +254,13 @@ async function callGeminiModel(
         if (restRes.ok) {
           return { ok: true, text: restRes.text };
         }
-        if (restRes.status === 404) {
-          lastErr = new Error(`404 ${restRes.message}`);
+        lastErr = new Error(`${restRes.status ?? ''} ${restRes.message}`);
+        if (restRes.status === 404 || restRes.status === 403) {
           continue;
         }
         return {
           ok: false,
-          reason: classifyGeminiError(
-            new Error(`${restRes.status ?? ''} ${restRes.message}`),
-            trimmedKey
-          ),
+          reason: classifyGeminiError(lastErr, trimmedKey),
         };
       } catch (restErr) {
         lastErr = restErr;
