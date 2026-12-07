@@ -92,7 +92,7 @@ async function tryDeleteMessage(
 }
 
 function isValidApiKeyFormat(candidate: string): boolean {
-  return /^[A-Za-z0-9_-]{20,200}$/.test(candidate);
+  return !candidate.startsWith('/') && /^[A-Za-z0-9_.\-=+/:]{20,256}$/.test(candidate);
 }
 
 async function saveGeminiKeyFlow(params: {
@@ -108,7 +108,7 @@ async function saveGeminiKeyFlow(params: {
     await sendAdminMessage(
       botToken,
       adminChatId,
-      '未检测到 Cloudflare KV 绑定（SETTINGS_KV）。请先在 Pages Settings -> Bindings 绑定 KV Namespace 后再设置 Gemini Key。'
+      '未检测到 Cloudflare KV 绑定（SETTINGS_KV）。请先在 Worker Settings -> Bindings 绑定 KV Namespace 后再设置 Gemini Key。'
     );
     return;
   }
@@ -118,7 +118,7 @@ async function saveGeminiKeyFlow(params: {
     await sendAdminMessage(
       botToken,
       adminChatId,
-      'Key 格式无效（应为 20-200 位英文字母、数字、下划线或短横线，且不含空格）。请重新输入或发送 /cancel 取消。'
+      'Key 格式无效（应为 20-256 位非空格 ASCII 密钥字符，例如 AIza... 或 AQ....）。请重新输入或发送 /cancel 取消。'
     );
     return;
   }

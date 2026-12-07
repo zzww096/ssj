@@ -47,6 +47,9 @@ function classifyGeminiError(err: unknown): string {
   if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota')) {
     return 'Gemini API 额度已超限';
   }
+  if (msg.includes('404') || msg.includes('not_found')) {
+    return 'Gemini 模型暂不可用或无访问权限';
+  }
   return 'Gemini 服务暂时不可用';
 }
 
