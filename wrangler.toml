@@ -1,0 +1,18 @@
+name = "android-root-freeze-guide"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+SITE_NAME = "极客边缘手册"
+
+# 绑定 Cloudflare Workers AI 用于在线 AI 刷机客服与预约自动回复
+[ai]
+binding = "AI"
+
+# 绑定 Cloudflare KV 用于存储 Telegram 管理员配置的备用 Gemini API Key 与调度状态
+# 若通过 Git 自动连接 Cloudflare Pages，建议在 Dashboard -> Settings -> Bindings 添加变量名为 SETTINGS_KV 的 KV Namespace；
+# 若使用 wrangler CLI 部署，请取消下方注释并替换为真实 KV Namespace ID：
+# [[kv_namespaces]]
+# binding = "SETTINGS_KV"
+# id = "<YOUR_KV_NAMESPACE_ID>"

@@ -1,0 +1,6 @@
+{
+  "name": "极客边缘手册 — Cloudflare Pages + Functions 与安卓权限治理教程",
+  "description": "面向玩机与独立开发者的实战指南：包含 Cloudflare Pages + Functions 全栈部署规范、手机获取 Root 权限（Magisk / KernelSU / APatch）以及免 Root 冻结应用（Shizuku / Dhizuku / ADB）完整实操教程与指令生成器。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
