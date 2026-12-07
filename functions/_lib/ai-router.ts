@@ -19,6 +19,9 @@ export interface AiRouteResult {
   error?: string;
 }
 
+const PRIMARY_GEMINI_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_GEMINI_MODEL = 'gemini-2.5-flash';
+
 function classifyWorkersAiError(err: unknown): string {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
   if (
@@ -33,24 +36,44 @@ function classifyWorkersAiError(err: unknown): string {
   return 'Workers AI 暂时不可用';
 }
 
-function classifyGeminiError(err: unknown): string {
-  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+function extractStatusCode(err: unknown): number | undefined {
+  if (err && typeof err === 'object') {
+    const obj = err as { status?: unknown; code?: unknown };
+    if (typeof obj.status === 'number') return obj.status;
+    if (typeof obj.code === 'number') return obj.code;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  const match = msg.match(/\b(400|401|403|404|429|500|502|503)\b/);
+  return match ? Number(match[1]) : undefined;
+}
+
+function classifyGeminiError(err: unknown, apiKey?: string): string {
+  const rawMsg = err instanceof Error ? err.message : String(err);
+  const safeMsg = apiKey ? rawMsg.split(apiKey).join('***') : rawMsg;
+  const lower = safeMsg.toLowerCase();
+  const status = extractStatusCode(err);
+
   if (
-    msg.includes('api_key_invalid') ||
-    msg.includes('api key not valid') ||
-    msg.includes('permission_denied') ||
-    msg.includes('403') ||
-    msg.includes('400')
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('unauthenticated') ||
+    lower.includes('permission_denied')
   ) {
-    return 'Gemini API Key 无效或权限不足';
+    return `Gemini API Key 无效或无权限（HTTP ${status ?? 403}）`;
   }
-  if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota')) {
-    return 'Gemini API 额度已超限';
+  if (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return 'Gemini API 额度已超限（HTTP 429）';
   }
-  if (msg.includes('404') || msg.includes('not_found')) {
-    return 'Gemini 模型暂不可用或无访问权限';
+  if (status === 404 || lower.includes('not_found') || lower.includes('not found')) {
+    return '请求的 Gemini 模型暂不可用（HTTP 404）';
   }
-  return 'Gemini 服务暂时不可用';
+  const shortDetail = safeMsg.replace(/\s+/g, ' ').trim().slice(0, 100);
+  return shortDetail
+    ? `Gemini 调用失败：${shortDetail}`
+    : 'Gemini 服务暂时不可用';
 }
 
 async function runWorkersAi(
@@ -78,6 +101,158 @@ async function runWorkersAi(
   }
 }
 
+async function invokeGeminiViaRest(
+  apiKey: string,
+  isVertexExpress: boolean,
+  model: string,
+  systemPrompt: string | undefined,
+  messages: AiChatTurn[]
+): Promise<{ ok: true; text: string } | { ok: false; status?: number; message: string }> {
+  const endpoint = isVertexExpress
+    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  const payload: Record<string, unknown> = {
+    contents: messages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    })),
+  };
+  if (systemPrompt) {
+    payload.systemInstruction = {
+      parts: [{ text: systemPrompt }],
+    };
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    let errText = '';
+    try {
+      const json = (await res.json()) as { error?: { message?: string; status?: string } };
+      errText = json.error?.message || json.error?.status || '';
+    } catch {
+      errText = '';
+    }
+    return {
+      ok: false,
+      status: res.status,
+      message: errText || `HTTP ${res.status}`,
+    };
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const text = data.candidates?.[0]?.content?.parts
+    ?.map((p) => p.text ?? '')
+    .join('')
+    .trim();
+
+  if (!text) {
+    return { ok: false, status: 502, message: 'Gemini 返回内容为空' };
+  }
+  return { ok: true, text };
+}
+
+async function callGeminiModel(
+  apiKey: string,
+  systemPrompt: string | undefined,
+  messages: AiChatTurn[]
+): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+  const trimmedKey = apiKey.trim();
+  const isVertexExpress = trimmedKey.startsWith('AQ.');
+
+  const tryModels = [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+
+  let lastErr: unknown;
+  for (const model of tryModels) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: trimmedKey,
+        vertexai: isVertexExpress,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const contents =
+        messages.length === 1 && messages[0].role === 'user'
+          ? messages[0].content
+          : messages.map((m) => ({
+              role: m.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: m.content }],
+            }));
+
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: systemPrompt ? { systemInstruction: systemPrompt } : undefined,
+      });
+
+      const text = response.text?.trim();
+      if (text) {
+        return { ok: true, text };
+      }
+      lastErr = new Error('Gemini 返回内容为空');
+    } catch (sdkErr) {
+      lastErr = sdkErr;
+      const status = extractStatusCode(sdkErr);
+      const errStr = sdkErr instanceof Error ? sdkErr.message.toLowerCase() : '';
+
+      // If 404 NOT_FOUND for model alias on public endpoint, try fallback model
+      if (status === 404 || errStr.includes('not_found') || errStr.includes('not found')) {
+        continue;
+      }
+
+      // If HTTP error (400/401/403/429), don't mask with REST retry unless runtime SDK failed
+      if (status === 400 || status === 401 || status === 403 || status === 429) {
+        return { ok: false, reason: classifyGeminiError(sdkErr, trimmedKey) };
+      }
+
+      // If SDK threw an Edge runtime error (e.g. Node compatibility in Cloudflare Workers), fall back to native Web fetch
+      try {
+        const restRes = await invokeGeminiViaRest(
+          trimmedKey,
+          isVertexExpress,
+          model,
+          systemPrompt,
+          messages
+        );
+        if (restRes.ok) {
+          return { ok: true, text: restRes.text };
+        }
+        if (restRes.status === 404) {
+          lastErr = new Error(`404 ${restRes.message}`);
+          continue;
+        }
+        return {
+          ok: false,
+          reason: classifyGeminiError(
+            new Error(`${restRes.status ?? ''} ${restRes.message}`),
+            trimmedKey
+          ),
+        };
+      } catch (restErr) {
+        lastErr = restErr;
+      }
+    }
+  }
+
+  return { ok: false, reason: classifyGeminiError(lastErr, trimmedKey) };
+}
+
 async function runGeminiAi(
   env: PagesEnv,
   systemPrompt: string,
@@ -87,41 +262,7 @@ async function runGeminiAi(
   if (!apiKey) {
     return { ok: false, reason: '未配置备用 Gemini API Key' };
   }
-
-  try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const contents =
-      messages.length === 1 && messages[0].role === 'user'
-        ? messages[0].content
-        : messages.map((m) => ({
-            role: m.role === 'assistant' ? 'model' : 'user',
-            parts: [{ text: m.content }],
-          }));
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        systemInstruction: systemPrompt,
-      },
-    });
-
-    const text = response.text?.trim();
-    if (!text) {
-      return { ok: false, reason: 'Gemini 返回内容为空' };
-    }
-    return { ok: true, text };
-  } catch (err) {
-    return { ok: false, reason: classifyGeminiError(err) };
-  }
+  return callGeminiModel(apiKey, systemPrompt, messages);
 }
 
 export async function generateAiWithFallback(
@@ -228,25 +369,11 @@ export async function testGeminiKey(apiKey: string): Promise<{
   ok: boolean;
   message: string;
 }> {
-  try {
-    const ai = new GoogleGenAI({
-      apiKey: apiKey.trim(),
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: '请回复：OK',
-    });
-    const text = response.text?.trim();
-    if (!text) {
-      return { ok: false, message: 'Gemini 接口未返回有效文本响应。' };
-    }
-    return { ok: true, message: 'Gemini 备用模型连通测试通过。' };
-  } catch (err) {
-    return { ok: false, message: classifyGeminiError(err) };
+  const res = await callGeminiModel(apiKey, undefined, [
+    { role: 'user', content: '请回复：OK' },
+  ]);
+  if (!res.ok) {
+    return { ok: false, message: res.reason };
   }
+  return { ok: true, message: 'Gemini 备用模型连通测试通过。' };
 }
