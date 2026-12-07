@@ -4,6 +4,10 @@ import {
 } from './functions/api/diagnose';
 import { onRequestGet as commandsGet } from './functions/api/commands';
 import { onRequestPost as bookPost } from './functions/api/book';
+import {
+  onRequestGet as bookingStatusGet,
+  onRequestPost as bookingStatusPost,
+} from './functions/api/booking-status';
 import { onRequestPost as aiChatPost } from './functions/api/ai-chat';
 import { onRequestPost as telegramWebhookPost } from './functions/api/telegram-webhook';
 import type { EventContext, PagesEnv, PagesFunction } from './functions/types';
@@ -17,6 +21,7 @@ const API_ROUTES: Record<string, Partial<Record<string, PagesFunction>>> = {
   '/api/diagnose': { GET: diagnoseGet, POST: diagnosePost },
   '/api/commands': { GET: commandsGet },
   '/api/book': { POST: bookPost },
+  '/api/booking-status': { GET: bookingStatusGet, POST: bookingStatusPost },
   '/api/ai-chat': { POST: aiChatPost },
   '/api/telegram-webhook': { POST: telegramWebhookPost },
 };

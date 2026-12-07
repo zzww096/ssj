@@ -1,23 +1,35 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Bot,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
+  MessageSquare,
+  RefreshCw,
+  Search,
   Send,
   X,
 } from 'lucide-react';
 import {
+  fetchBookingStatus,
+  loadSavedBookings,
+  saveLocalBooking,
+  sendCustomerBookingReply,
   submitRemoteBooking,
+  type BookingProgressRecord,
   type BookingSubmitPayload,
   type BookingSubmitResult,
+  type SavedLocalBooking,
 } from '../utils/commandEngine';
 
 interface BookingModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
+
+type ModalTab = 'create' | 'track';
 
 const SERVICE_OPTIONS: {
   id: BookingSubmitPayload['serviceType'];
@@ -28,7 +40,36 @@ const SERVICE_OPTIONS: {
   { id: 'unbrick', label: '变砖救砖恢复' },
 ];
 
+const STATUS_STYLE_MAP: Record<
+  BookingProgressRecord['status'],
+  { box: string; title: string; badge: string }
+> = {
+  pending: {
+    box: 'border-amber-200 bg-amber-50/70',
+    title: 'text-amber-950',
+    badge: 'text-amber-800',
+  },
+  accepted: {
+    box: 'border-emerald-200 bg-emerald-50/70',
+    title: 'text-emerald-950',
+    badge: 'text-emerald-800',
+  },
+  need_info: {
+    box: 'border-orange-200 bg-orange-50/70',
+    title: 'text-orange-950',
+    badge: 'text-orange-800',
+  },
+  rejected: {
+    box: 'border-slate-300 bg-slate-100',
+    title: 'text-slate-900',
+    badge: 'text-slate-600',
+  },
+};
+
 export function BookingModal({ isOpen, onClose }: BookingModalProps) {
+  const [activeTab, setActiveTab] = useState<ModalTab>('create');
+
+  // Create booking form state
   const [phoneModel, setPhoneModel] = useState('');
   const [systemVersion, setSystemVersion] = useState('');
   const [serviceType, setServiceType] =
@@ -43,16 +84,62 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
   const [result, setResult] = useState<BookingSubmitResult | null>(null);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
+  // Track & reply state
+  const [savedList, setSavedList] = useState<SavedLocalBooking[]>([]);
+  const [lookupId, setLookupId] = useState('');
+  const [lookupSecret, setLookupSecret] = useState('');
+  const [loadingStatus, setLoadingStatus] = useState(false);
+  const [trackError, setTrackError] = useState('');
+  const [activeRecord, setActiveRecord] = useState<BookingProgressRecord | null>(
+    null
+  );
+  const [replyInput, setReplyInput] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+
+  const loadProgress = useCallback(async (id: string, secret: string) => {
+    const cleanId = id.trim().toUpperCase();
+    const cleanSecret = secret.trim().toUpperCase();
+    if (!cleanId || !cleanSecret) {
+      setTrackError('请输入完整的预约单号与查询口令。');
+      return;
+    }
+    setLookupId(cleanId);
+    setLookupSecret(cleanSecret);
+    setTrackError('');
+    setLoadingStatus(true);
+    const res = await fetchBookingStatus(cleanId, cleanSecret);
+    setLoadingStatus(false);
+    if (!res.ok || !res.booking) {
+      setActiveRecord(null);
+      setTrackError(res.error ?? '查询失败，请核对单号和查询口令。');
+      return;
+    }
+    setActiveRecord(res.booking);
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
     setValidationError('');
     setCopiedSummary(false);
+    const list = loadSavedBookings();
+    setSavedList(list);
+    if (list.length > 0 && !lookupId) {
+      setLookupId(list[0].bookingId);
+      setLookupSecret(list[0].secret);
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, lookupId]);
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'track' && lookupId && lookupSecret && !activeRecord) {
+      void loadProgress(lookupId, lookupSecret);
+    }
+  }, [isOpen, activeTab, lookupId, lookupSecret, activeRecord, loadProgress]);
 
   if (!isOpen) return null;
 
@@ -85,18 +172,71 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
     });
     setSubmitting(false);
     setResult(res);
+
+    if (res.bookingId && res.querySecret) {
+      const updated = saveLocalBooking({
+        bookingId: res.bookingId,
+        secret: res.querySecret,
+        phoneModel: phoneModel.trim(),
+        createdAt: new Date().toISOString().slice(0, 10),
+      });
+      setSavedList(updated);
+      setLookupId(res.bookingId);
+      setLookupSecret(res.querySecret);
+      setActiveRecord(null);
+    }
   };
 
   const handleCopySummary = async () => {
     if (!result?.summaryText) return;
+    const extra = result.querySecret
+      ? `\n查询口令：${result.querySecret}`
+      : '';
     try {
-      await navigator.clipboard.writeText(result.summaryText);
+      await navigator.clipboard.writeText(`${result.summaryText}${extra}`);
       setCopiedSummary(true);
       setTimeout(() => setCopiedSummary(false), 1800);
     } catch {
       setCopiedSummary(false);
     }
   };
+
+  const handleSwitchToTrack = (id?: string, secret?: string) => {
+    setActiveTab('track');
+    if (id && secret) {
+      void loadProgress(id, secret);
+    } else if (lookupId && lookupSecret) {
+      void loadProgress(lookupId, lookupSecret);
+    }
+  };
+
+  const handleManualLookup = (e: FormEvent) => {
+    e.preventDefault();
+    void loadProgress(lookupId, lookupSecret);
+  };
+
+  const handleSendReply = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeRecord || !lookupSecret || !replyInput.trim()) return;
+    setSendingReply(true);
+    setTrackError('');
+    const res = await sendCustomerBookingReply(
+      activeRecord.bookingId,
+      lookupSecret,
+      replyInput.trim()
+    );
+    setSendingReply(false);
+    if (!res.ok || !res.booking) {
+      setTrackError(res.error ?? '发送留言失败，请重试。');
+      return;
+    }
+    setActiveRecord(res.booking);
+    setReplyInput('');
+  };
+
+  const currentStatusStyle = activeRecord
+    ? STATUS_STYLE_MAP[activeRecord.status]
+    : STATUS_STYLE_MAP.pending;
 
   return (
     <div
@@ -110,30 +250,255 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
         className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-slate-200 bg-[#F8FAFC]">
-          <div>
-            <h2
-              id="booking-modal-title"
-              className="font-display text-lg font-bold text-slate-950"
+        {/* Modal Header */}
+        <div className="px-6 pt-4 pb-3 border-b border-slate-200 bg-[#F8FAFC] space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h2
+                id="booking-modal-title"
+                className="font-display text-lg font-bold text-slate-950"
+              >
+                预约远程刷机与进度回复
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                无需注册登录，提交后自动生成查询口令接收管理员接单通知与留言
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭预约窗口"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors cursor-pointer shrink-0"
             >
-              预约远程刷机与权限协助
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              提交后预约单将直接推送至 Telegram 管理员并由 AI 生成前置建议
-            </p>
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭预约窗口"
-            className="w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 transition-colors cursor-pointer"
+
+          <div
+            role="tablist"
+            aria-label="预约功能切换"
+            className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-lg"
           >
-            <X className="w-4 h-4" />
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'create'}
+              onClick={() => setActiveTab('create')}
+              className={`py-1.5 px-3 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                activeTab === 'create'
+                  ? 'bg-white text-slate-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              提交新预约
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'track'}
+              onClick={() => handleSwitchToTrack()}
+              className={`py-1.5 px-3 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                activeTab === 'track'
+                  ? 'bg-white text-slate-950 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-950'
+              }`}
+            >
+              {savedList.length > 0
+                ? `进度与回复 (${savedList.length})`
+                : '进度与回复'}
+            </button>
+          </div>
         </div>
 
+        {/* Modal Body */}
         <div className="p-6 overflow-y-auto">
-          {result ? (
+          {activeTab === 'track' ? (
+            <div className="space-y-4">
+              {savedList.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold text-slate-700">
+                    本机最近的预约单
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {savedList.map((item) => {
+                      const isCurrent = activeRecord?.bookingId === item.bookingId;
+                      return (
+                        <button
+                          key={item.bookingId}
+                          type="button"
+                          onClick={() =>
+                            void loadProgress(item.bookingId, item.secret)
+                          }
+                          className={`px-3 py-1.5 rounded-lg border text-xs transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'bg-slate-950 text-white border-slate-950'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="font-medium">{item.phoneModel}</span>
+                          <span className="font-mono ml-1.5 opacity-80">
+                            {item.bookingId.slice(-6)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <form
+                onSubmit={handleManualLookup}
+                className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2.5"
+              >
+                <div className="text-xs font-semibold text-slate-700">
+                  按单号与口令查询（跨设备可用）
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={lookupId}
+                    onChange={(e) => setLookupId(e.target.value)}
+                    placeholder="预约单号，如 RF-20261207-XXXXXX"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-2 focus:outline-orange-600"
+                  />
+                  <input
+                    type="text"
+                    value={lookupSecret}
+                    onChange={(e) => setLookupSecret(e.target.value)}
+                    placeholder="12 位查询口令"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-2 focus:outline-orange-600"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={loadingStatus}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-lg cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>{loadingStatus ? '查询中...' : '查询最新状态'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {trackError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                  {trackError}
+                </div>
+              )}
+
+              {activeRecord && (
+                <div className="space-y-4">
+                  {/* Live status banner */}
+                  <div
+                    className={`rounded-xl border p-4 space-y-2 ${currentStatusStyle.box}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 shrink-0" />
+                        <span
+                          className={`text-sm font-bold ${currentStatusStyle.title}`}
+                        >
+                          {activeRecord.statusLabel}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void loadProgress(activeRecord.bookingId, lookupSecret)
+                        }
+                        disabled={loadingStatus}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-white/80 hover:bg-white border border-slate-200/80 text-slate-700 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${loadingStatus ? 'animate-spin' : ''}`}
+                        />
+                        <span>刷新</span>
+                      </button>
+                    </div>
+                    <div className="text-xs text-slate-700 space-y-0.5">
+                      <div>
+                        设备：{activeRecord.phoneModel}（{activeRecord.systemVersion}）
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500">
+                        单号：{activeRecord.bookingId} · 更新：{activeRecord.updatedAt}
+                      </div>
+                    </div>
+                  </div>
+
+                  {activeRecord.aiReply && (
+                    <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                        <Bot className="w-3.5 h-3.5 text-orange-600" />
+                        <span>AI 前置准备建议</span>
+                      </div>
+                      <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                        {activeRecord.aiReply}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Admin & Customer Message Thread */}
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                      <MessageSquare className="w-3.5 h-3.5 text-orange-600" />
+                      <span>管理员回复与沟通记录</span>
+                    </div>
+
+                    {activeRecord.messages.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-2">
+                        暂无管理员回复，管理员在 Telegram 点击接单或引用回复本单后将显示在这里。
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5 max-h-52 overflow-y-auto pr-1">
+                        {activeRecord.messages.map((m) => (
+                          <div
+                            key={m.id}
+                            className={`rounded-lg p-3 text-xs space-y-1 ${
+                              m.sender === 'admin'
+                                ? 'bg-orange-50/70 border border-orange-200 text-slate-900'
+                                : 'bg-slate-50 border border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="font-semibold">
+                                {m.sender === 'admin' ? 'Telegram 管理员' : '我（客户）'}
+                              </span>
+                              <span className="font-mono text-slate-400">
+                                {m.timestamp}
+                              </span>
+                            </div>
+                            <p className="leading-relaxed whitespace-pre-wrap">
+                              {m.text}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleSendReply} className="flex gap-2 pt-1">
+                      <input
+                        type="text"
+                        maxLength={400}
+                        value={replyInput}
+                        onChange={(e) => setReplyInput(e.target.value)}
+                        placeholder="向 Telegram 管理员补充说明或留言..."
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-2 focus:outline-orange-600"
+                      />
+                      <button
+                        type="submit"
+                        disabled={sendingReply || !replyInput.trim()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-50 rounded-lg cursor-pointer shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{sendingReply ? '发送中' : '留言'}</span>
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : result ? (
             <div className="space-y-4">
               {result.sentToTelegram ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 flex items-start gap-3">
@@ -146,8 +511,11 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
                       {result.message}
                     </p>
                     {result.bookingId && (
-                      <div className="font-mono text-xs font-semibold text-emerald-900 pt-1 tabular-nums">
-                        预约单号：{result.bookingId}
+                      <div className="font-mono text-xs font-semibold text-emerald-900 pt-1 tabular-nums space-y-0.5">
+                        <div>预约单号：{result.bookingId}</div>
+                        {result.querySecret && (
+                          <div>查询口令：{result.querySecret}（已自动保存至本机）</div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -163,8 +531,11 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
                       {result.error ?? '提交失败，请检查配置或网络后重试。'}
                     </p>
                     {result.bookingId && (
-                      <div className="font-mono text-xs font-semibold text-amber-950 pt-1 tabular-nums">
-                        预约单号：{result.bookingId}
+                      <div className="font-mono text-xs font-semibold text-amber-950 pt-1 tabular-nums space-y-0.5">
+                        <div>预约单号：{result.bookingId}</div>
+                        {result.querySecret && (
+                          <div>查询口令：{result.querySecret}</div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -202,7 +573,7 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5 text-slate-500" />
-                          <span>复制明细</span>
+                          <span>复制明细与口令</span>
                         </>
                       )}
                     </button>
@@ -213,21 +584,25 @@ export function BookingModal({ isOpen, onClose }: BookingModalProps) {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setResult(null)}
                   className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
                 >
-                  重新填写
+                  再提交一单
                 </button>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-                >
-                  完成关闭
-                </button>
+                {result.bookingId && result.querySecret && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSwitchToTrack(result.bookingId, result.querySecret)
+                    }
+                    className="px-4 py-2 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-700 rounded-lg transition-colors cursor-pointer"
+                  >
+                    查看接单进度与回复
+                  </button>
+                )}
               </div>
             </div>
           ) : (

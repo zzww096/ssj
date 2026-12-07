@@ -1,6 +1,7 @@
-import type { PagesFunction } from '../types';
+import type { PagesEnv, PagesFunction } from '../types';
 import {
   getAiRoutingMode,
+  getBookingRecord,
   getKvBinding,
   getStoredGeminiKey,
   KV_KEY_AI_LAST_EVENT,
@@ -8,12 +9,16 @@ import {
   KV_KEY_GEMINI_API_KEY,
   KV_KEY_GEMINI_META,
   maskApiKey,
+  saveBookingRecord,
+  timingSafeEqualStr,
   type AiEventInfo,
+  type BookingStatus,
   type GeminiKeyMeta,
 } from '../_lib/kv';
 import { testGeminiKey } from '../_lib/ai-router';
 
 const KV_KEY_PENDING_INPUT = 'pending:admin_input';
+const BOOKING_ID_REGEX = /RF-\d{8}-[A-Z0-9]{6}/;
 
 interface TelegramUpdate {
   message?: {
@@ -21,6 +26,10 @@ interface TelegramUpdate {
     chat?: { id?: number | string };
     from?: { id?: number | string; username?: string };
     text?: string;
+    reply_to_message?: {
+      message_id?: number;
+      text?: string;
+    };
   };
   callback_query?: {
     id: string;
@@ -34,19 +43,33 @@ interface TelegramUpdate {
   };
 }
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+const ACTION_CONFIG: Record<
+  string,
+  {
+    telegramLabel: string;
+    status: BookingStatus;
+    statusLabel: string;
+    customerNotice: string;
   }
-  return mismatch === 0;
-}
-
-const ACTION_LABELS: Record<string, string> = {
-  accept: '管理员状态：已确认接单',
-  info: '管理员状态：需补充机型/系统信息',
-  reject: '管理员状态：暂不受理',
+> = {
+  accept: {
+    telegramLabel: '管理员状态：已确认接单',
+    status: 'accepted',
+    statusLabel: '管理员已接单',
+    customerNotice: '管理员已确认接单！请留意您的联系方式通知，也可直接在下方留言与管理员确认远程时间。',
+  },
+  info: {
+    telegramLabel: '管理员状态：需补充机型/系统信息',
+    status: 'need_info',
+    statusLabel: '需补充设备信息',
+    customerNotice: '管理员需要您补充完整机型、当前系统版本或锁屏/Bootloader状态，请在下方留言补充。',
+  },
+  reject: {
+    telegramLabel: '管理员状态：暂不受理',
+    status: 'rejected',
+    statusLabel: '暂不受理',
+    customerNotice: '当前时段或该机型暂不支持远程受理，如有疑问可向 AI 客服咨询免 Root 替代方案。',
+  },
 };
 
 async function sendAdminMessage(
@@ -93,6 +116,60 @@ async function tryDeleteMessage(
 
 function isValidApiKeyFormat(candidate: string): boolean {
   return !candidate.startsWith('/') && /^[A-Za-z0-9_.\-=+/:]{20,256}$/.test(candidate);
+}
+
+async function appendAdminReplyToBooking(params: {
+  env: PagesEnv;
+  botToken: string;
+  adminChatId: string;
+  bookingId: string;
+  replyText: string;
+}): Promise<void> {
+  const { env, botToken, adminChatId, bookingId, replyText } = params;
+  const kv = getKvBinding(env);
+  if (!kv) {
+    await sendAdminMessage(
+      botToken,
+      adminChatId,
+      '未检测到 KV 绑定（SETTINGS_KV），无法将回复同步给客户网页进度页。'
+    );
+    return;
+  }
+
+  const record = await getBookingRecord(env, bookingId);
+  if (!record) {
+    await sendAdminMessage(
+      botToken,
+      adminChatId,
+      `未在 KV 中找到预约单 ${bookingId}（可能已过期或为旧版本提交）。`
+    );
+    return;
+  }
+
+  const cleanText = replyText.trim().slice(0, 800);
+  if (!cleanText) {
+    await sendAdminMessage(botToken, adminChatId, '回复内容不能为空。');
+    return;
+  }
+
+  const now = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+  record.messages = [
+    ...record.messages.slice(-29),
+    {
+      id: crypto.randomUUID().slice(0, 8),
+      sender: 'admin',
+      text: cleanText,
+      timestamp: now,
+    },
+  ];
+  record.updatedAt = now;
+
+  await saveBookingRecord(env, record);
+  await sendAdminMessage(
+    botToken,
+    adminChatId,
+    `已将回复同步至预约单 ${bookingId}，客户可在网页「预约进度与回复」中实时查看。`
+  );
 }
 
 async function saveGeminiKeyFlow(params: {
@@ -199,12 +276,12 @@ export const onRequestPost: PagesFunction = async (context) => {
     }
 
     const [action = '', bookingId = ''] = (cq.data ?? '').split(':');
-    const statusText = ACTION_LABELS[action];
+    const cfg = ACTION_CONFIG[action];
+    const now = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 
-    if (statusText && cq.message?.message_id && cq.message?.text) {
+    if (cfg && cq.message?.message_id && cq.message?.text) {
       const cleanedBase = cq.message.text.replace(/\n\n管理员状态：[\s\S]*$/, '');
-      const updatedAt = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-      const updatedText = `${cleanedBase}\n\n${statusText} (${updatedAt})`;
+      const updatedText = `${cleanedBase}\n\n${cfg.telegramLabel} (${now})`;
 
       await fetch(
         `https://api.telegram.org/bot${encodeURIComponent(botToken)}/editMessageText`,
@@ -220,6 +297,26 @@ export const onRequestPost: PagesFunction = async (context) => {
       );
     }
 
+    // Sync status & notification message to KV so the customer sees it on web
+    if (cfg && bookingId) {
+      const record = await getBookingRecord(context.env, bookingId);
+      if (record) {
+        record.status = cfg.status;
+        record.statusLabel = cfg.statusLabel;
+        record.updatedAt = now;
+        record.messages = [
+          ...record.messages.slice(-29),
+          {
+            id: crypto.randomUUID().slice(0, 8),
+            sender: 'admin',
+            text: cfg.customerNotice,
+            timestamp: now,
+          },
+        ];
+        await saveBookingRecord(context.env, record);
+      }
+    }
+
     await fetch(
       `https://api.telegram.org/bot${encodeURIComponent(botToken)}/answerCallbackQuery`,
       {
@@ -227,7 +324,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           callback_query_id: cq.id,
-          text: statusText ? `已更新预约单 ${bookingId}` : '已处理',
+          text: cfg ? `已更新预约单 ${bookingId}（客户网页进度已同步）` : '已处理',
         }),
       }
     );
@@ -235,7 +332,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     return Response.json({ ok: true });
   }
 
-  // 2. Handle admin text commands & Gemini key management
+  // 2. Handle admin text commands, direct booking replies & Gemini key management
   const msg = update.message;
   if (msg?.text && msg.chat?.id !== undefined) {
     const incomingChatId = String(msg.chat.id);
@@ -254,7 +351,6 @@ export const onRequestPost: PagesFunction = async (context) => {
       ? `@${msg.from.username}`
       : incomingFromId;
 
-    // Cancel pending interactive key input
     if (cmd === '/cancel') {
       if (kv) await kv.delete(KV_KEY_PENDING_INPUT);
       await sendAdminMessage(botToken, adminChatId, '已取消当前操作。');
@@ -277,6 +373,42 @@ export const onRequestPost: PagesFunction = async (context) => {
       }
     }
 
+    // Direct Telegram swipe-reply on a booking alert or customer follow-up message
+    if (!text.startsWith('/') && msg.reply_to_message?.text) {
+      const matched = msg.reply_to_message.text.match(BOOKING_ID_REGEX);
+      if (matched) {
+        await appendAdminReplyToBooking({
+          env: context.env,
+          botToken,
+          adminChatId,
+          bookingId: matched[0],
+          replyText: text,
+        });
+        return Response.json({ ok: true });
+      }
+    }
+
+    if (cmd === '/reply') {
+      const targetId = (restArgs[0] ?? '').toUpperCase();
+      const replyContent = restArgs.slice(1).join(' ').trim();
+      if (!BOOKING_ID_REGEX.test(targetId) || !replyContent) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          '用法：/reply <预约单号> <回复内容>\n例如：/reply RF-20261207-A1B2C3 请先打开USB调试并添加微信xxx\n（也可以直接在 Telegram 引用回复对应预约单消息）'
+        );
+        return Response.json({ ok: true });
+      }
+      await appendAdminReplyToBooking({
+        env: context.env,
+        botToken,
+        adminChatId,
+        bookingId: targetId,
+        replyText: replyContent,
+      });
+      return Response.json({ ok: true });
+    }
+
     if (cmd === '/start' || cmd === '/help') {
       await sendAdminMessage(
         botToken,
@@ -284,11 +416,15 @@ export const onRequestPost: PagesFunction = async (context) => {
         [
           '远程刷机预约管理员 Bot 已就绪。',
           '',
-          '常用管理指令：',
-          '/setgemini <Key> - 存储备用 Gemini API Key 到 KV（防止 Workers AI 免费额度耗尽）',
+          '接单与回复客户：',
+          '- 点击预约单下方按钮（确认接单/需补充信息/暂不受理），将同步更新客户网页进度。',
+          '- 直接「引用回复」预约单消息，或发送 /reply <预约单号> <回复内容>，可把文字留言同步给客户查看。',
+          '',
+          'AI 备用通道与系统指令：',
+          '/setgemini <Key> - 存储备用 Gemini API Key 到 KV',
           '/testgemini - 测试当前备用 Gemini Key 连通性',
           '/delgemini - 清除 KV 中存储的 Gemini Key',
-          '/aimode auto|gemini - 切换 AI 优先路由（默认 auto：先 Workers AI，异常/超额自动切 Gemini）',
+          '/aimode auto|gemini - 切换 AI 优先路由模式',
           '/status - 查看 Workers AI、KV 与备用 Gemini 状态',
         ].join('\n')
       );
@@ -300,7 +436,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         await sendAdminMessage(
           botToken,
           adminChatId,
-          '当前未绑定 Cloudflare KV（SETTINGS_KV），无法持久化存储 Gemini Key。请在 Pages Settings -> Bindings 添加 KV Namespace 绑定。'
+          '当前未绑定 Cloudflare KV（SETTINGS_KV），无法持久化存储 Gemini Key。请在 Worker Settings -> Bindings 添加 KV Namespace 绑定。'
         );
         return Response.json({ ok: true });
       }

@@ -1,5 +1,6 @@
 import type { PagesFunction } from '../types';
 import { generateAiWithFallback } from '../_lib/ai-router';
+import { saveBookingRecord } from '../_lib/kv';
 
 export interface BookingPayload {
   phoneModel: string;
@@ -29,6 +30,10 @@ function generateBookingId(): string {
   const d = String(now.getUTCDate()).padStart(2, '0');
   const rand = crypto.randomUUID().slice(0, 6).toUpperCase();
   return `RF-${y}${m}${d}-${rand}`;
+}
+
+function generateQuerySecret(): string {
+  return crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
 }
 
 export const onRequestPost: PagesFunction = async (context) => {
@@ -75,6 +80,7 @@ export const onRequestPost: PagesFunction = async (context) => {
   }
 
   const bookingId = generateBookingId();
+  const querySecret = generateQuerySecret();
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 
   // Generate instant pre-check reply via Workers AI with automatic KV-backed Gemini fallback
@@ -101,6 +107,30 @@ export const onRequestPost: PagesFunction = async (context) => {
       aiResult.provider === 'gemini' ? '（Gemini 备用模型）' : '（Workers AI）';
   }
 
+  // Persist booking record in KV so the customer can track status and receive admin replies without login
+  await saveBookingRecord(context.env, {
+    bookingId,
+    querySecret,
+    phoneModel,
+    systemVersion,
+    serviceType,
+    status: 'pending',
+    statusLabel: '等待管理员接单',
+    aiReply,
+    messages: notes
+      ? [
+          {
+            id: crypto.randomUUID().slice(0, 8),
+            sender: 'customer',
+            text: `初始备注：${notes}`,
+            timestamp,
+          },
+        ]
+      : [],
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+
   const summaryLines = [
     `【新远程刷机预约单】`,
     `预约单号：${bookingId}`,
@@ -113,6 +143,7 @@ export const onRequestPost: PagesFunction = async (context) => {
     notes ? `补充说明：${notes}` : `补充说明：无`,
     aiReply ? `AI 初判建议${aiProviderLabel}：${aiReply}` : '',
     `提交时间：${timestamp}`,
+    `回复客户：直接引用回复本消息，或发送 /reply ${bookingId} 内容`,
   ].filter(Boolean);
   const summaryText = summaryLines.join('\n');
 
@@ -126,6 +157,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         configured: false,
         sentToTelegram: false,
         bookingId,
+        querySecret,
         aiReply,
         summaryText,
         error:
@@ -167,6 +199,7 @@ export const onRequestPost: PagesFunction = async (context) => {
           configured: true,
           sentToTelegram: false,
           bookingId,
+          querySecret,
           aiReply,
           summaryText,
           error: 'Telegram Bot 推送失败，请核对 Bot Token 与管理员 Chat ID 是否正确。',
@@ -181,9 +214,10 @@ export const onRequestPost: PagesFunction = async (context) => {
         configured: true,
         sentToTelegram: true,
         bookingId,
+        querySecret,
         aiReply,
         summaryText,
-        message: '预约单已成功发送至 Telegram 管理员，请留意您的联系方式通知。',
+        message: '预约单已推送至 Telegram 管理员，您可随时在「进度与回复」页查看接单状态与管理员留言。',
       },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
@@ -194,6 +228,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         configured: true,
         sentToTelegram: false,
         bookingId,
+        querySecret,
         aiReply,
         summaryText,
         error: '连接 Telegram 服务超时，请稍后重试。',

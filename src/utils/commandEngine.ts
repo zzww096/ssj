@@ -283,10 +283,64 @@ export interface BookingSubmitResult {
   configured?: boolean;
   sentToTelegram?: boolean;
   bookingId?: string;
+  querySecret?: string;
   aiReply?: string;
   summaryText?: string;
   message?: string;
   error?: string;
+}
+
+export interface BookingProgressMessage {
+  id: string;
+  sender: 'admin' | 'customer';
+  text: string;
+  timestamp: string;
+}
+
+export interface BookingProgressRecord {
+  bookingId: string;
+  phoneModel: string;
+  systemVersion: string;
+  serviceType: 'root' | 'freeze' | 'unbrick';
+  status: 'pending' | 'accepted' | 'need_info' | 'rejected';
+  statusLabel: string;
+  aiReply: string;
+  messages: BookingProgressMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedLocalBooking {
+  bookingId: string;
+  secret: string;
+  phoneModel: string;
+  createdAt: string;
+}
+
+const SAVED_BOOKINGS_KEY = 'rf_saved_bookings_v1';
+
+export function loadSavedBookings(): SavedLocalBooking[] {
+  try {
+    const raw = window.localStorage.getItem(SAVED_BOOKINGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SavedLocalBooking[];
+    return Array.isArray(parsed) ? parsed.slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalBooking(entry: SavedLocalBooking): SavedLocalBooking[] {
+  const existing = loadSavedBookings().filter(
+    (item) => item.bookingId !== entry.bookingId
+  );
+  const next = [entry, ...existing].slice(0, 10);
+  try {
+    window.localStorage.setItem(SAVED_BOOKINGS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+  return next;
 }
 
 export async function submitRemoteBooking(
@@ -305,6 +359,51 @@ export async function submitRemoteBooking(
       sentToTelegram: false,
       error: '网络请求失败，请检查服务器连接后重试。',
     };
+  }
+}
+
+export async function fetchBookingStatus(
+  bookingId: string,
+  secret: string
+): Promise<{ ok: boolean; booking?: BookingProgressRecord; error?: string }> {
+  try {
+    const params = new URLSearchParams({
+      bookingId: bookingId.trim().toUpperCase(),
+      secret: secret.trim().toUpperCase(),
+    });
+    const res = await fetch(`/api/booking-status?${params.toString()}`);
+    return (await res.json()) as {
+      ok: boolean;
+      booking?: BookingProgressRecord;
+      error?: string;
+    };
+  } catch {
+    return { ok: false, error: '查询预约进度失败，请稍后重试。' };
+  }
+}
+
+export async function sendCustomerBookingReply(
+  bookingId: string,
+  secret: string,
+  message: string
+): Promise<{ ok: boolean; booking?: BookingProgressRecord; error?: string }> {
+  try {
+    const res = await fetch('/api/booking-status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        bookingId: bookingId.trim().toUpperCase(),
+        secret: secret.trim().toUpperCase(),
+        message,
+      }),
+    });
+    return (await res.json()) as {
+      ok: boolean;
+      booking?: BookingProgressRecord;
+      error?: string;
+    };
+  } catch {
+    return { ok: false, error: '发送留言失败，请稍后重试。' };
   }
 }
 

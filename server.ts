@@ -13,6 +13,10 @@ import {
 } from './functions/api/diagnose.ts';
 import { onRequestGet as commandsGet } from './functions/api/commands.ts';
 import { onRequestPost as bookPost } from './functions/api/book.ts';
+import {
+  onRequestGet as bookingStatusGet,
+  onRequestPost as bookingStatusPost,
+} from './functions/api/booking-status.ts';
 import { onRequestPost as telegramWebhookPost } from './functions/api/telegram-webhook.ts';
 import { onRequestPost as aiChatPost } from './functions/api/ai-chat.ts';
 import type {
@@ -219,6 +223,30 @@ async function startServer() {
       next();
     },
     adaptPagesFunction(bookPost)
+  );
+
+  app.get(
+    '/api/booking-status',
+    (req, res, next) => {
+      if (isRateLimited(`status-get:${req.ip ?? 'unknown'}`)) {
+        res.status(429).json({ ok: false, error: '查询过于频繁，请稍后再试。' });
+        return;
+      }
+      next();
+    },
+    adaptPagesFunction(bookingStatusGet)
+  );
+
+  app.post(
+    '/api/booking-status',
+    (req, res, next) => {
+      if (isRateLimited(`status-post:${req.ip ?? 'unknown'}`)) {
+        res.status(429).json({ ok: false, error: '留言过于频繁，请稍后再试。' });
+        return;
+      }
+      next();
+    },
+    adaptPagesFunction(bookingStatusPost)
   );
 
   app.post(
