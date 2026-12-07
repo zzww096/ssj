@@ -26,9 +26,14 @@ export interface KVNamespace {
   delete: (key: string) => Promise<void>;
 }
 
+export interface AssetsFetcher {
+  fetch: (input: Request | string) => Promise<Response>;
+}
+
 export interface PagesEnv {
   SITE_NAME?: string;
   AI?: WorkersAI;
+  ASSETS?: AssetsFetcher;
   SETTINGS_KV?: KVNamespace;
   KV?: KVNamespace;
   GEMINI_API_KEY?: string;
