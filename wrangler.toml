@@ -5,7 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 keep_vars = true
 
 [vars]
-SITE_NAME = "极客边缘手册"
+SITE_NAME = "极客玩机"
 
 # 静态前端构建产物目录（Vite 输出到 dist/），仅 /api/* 请求进入 Worker
 [assets]
@@ -18,8 +18,7 @@ run_worker_first = ["/api/*"]
 [ai]
 binding = "AI"
 
-# 重要：wrangler deploy 以 wrangler.toml 为准，未写在这里的 KV 绑定每次重新部署都会被清空！
-# 请务必取消下方 3 行注释，并把 id 换成你在 Cloudflare -> Storage & Databases -> KV 中看到的 Namespace ID：
-# [[kv_namespaces]]
-# binding = "SETTINGS_KV"
-# id = "替换为你的32位KV_Namespace_ID"
+# 绑定 Cloudflare KV，确保每次 Git 推送自动部署时始终保留 SETTINGS_KV
+[[kv_namespaces]]
+binding = "SETTINGS_KV"
+id = "d1f2023c0f1343b7bf511f6e309f5b8d"

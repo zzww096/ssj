@@ -99,6 +99,12 @@ curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook"
 ### 管理员 Bot 常用指令（仅限 `TELEGRAM_ADMIN_CHAT_ID` 本人发送有效）
 
 - **接单与回复客户**：点击预约单下方按钮（确认接单/需补充信息/暂不受理），或直接在 Telegram **引用回复**预约单消息，或发送 `/reply <预约单号> <回复内容>`，均可实时同步至客户网页端的「进度与回复」面板（无需客户注册登录）。
+- **工具下载链接管理**（实时同步至网页「工具下载」板块）：
+  - `/tools`：查看当前所有工具包序号、名称与下载链接
+  - `/addtool <名称> | <链接> | [备注]`：添加新工具包（也可用空格直接分隔名称和 `https://` 链接）
+  - `/edittool <序号> <新名称> | <新链接> | [新备注]`：修改指定序号的工具包
+  - `/deltool <序号>`：删除指定序号的工具包
+  - `/cleartools` / `/resettools`：清空工具列表或恢复默认推荐工具列表
 - `/setgemini <API_KEY>`：将备用 Gemini API Key 存入 Cloudflare KV（防止 Workers AI 免费额度耗尽，Bot 会自动尝试撤回包含明文 Key 的原消息并测通）。
 - `/testgemini`：实时检测当前存储的 Gemini API Key 是否可用。
 - `/delgemini`：删除 KV 中存储的 Gemini API Key。

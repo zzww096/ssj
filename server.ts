@@ -19,6 +19,7 @@ import {
 } from './functions/api/booking-status.ts';
 import { onRequestPost as telegramWebhookPost } from './functions/api/telegram-webhook.ts';
 import { onRequestPost as aiChatPost } from './functions/api/ai-chat.ts';
+import { onRequestGet as toolsGet } from './functions/api/tools.ts';
 import type {
   EventContext,
   KVNamespace,
@@ -146,7 +147,7 @@ function isRateLimited(key: string): boolean {
 
 function buildPagesEnv(): PagesEnv {
   return {
-    SITE_NAME: process.env.SITE_NAME ?? '极客边缘手册',
+    SITE_NAME: process.env.SITE_NAME ?? '极客玩机',
     AI: createLocalWorkersAI(),
     SETTINGS_KV: localKV,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
@@ -261,6 +262,7 @@ async function startServer() {
     adaptPagesFunction(aiChatPost)
   );
 
+  app.get('/api/tools', adaptPagesFunction(toolsGet));
   app.post('/api/telegram-webhook', adaptPagesFunction(telegramWebhookPost));
 
   if (!IS_PROD) {

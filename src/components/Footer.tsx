@@ -9,7 +9,7 @@ const FOOTER_LINKS: { id: ActiveView; label: string }[] = [
   { id: 'root', label: 'Root 教程' },
   { id: 'freeze', label: '免 Root 冻结' },
   { id: 'ai-support', label: 'AI 客服' },
-  { id: 'lab', label: '诊断与指令' },
+  { id: 'tools', label: '工具下载' },
 ];
 
 export function Footer({ onSelectView }: FooterProps) {
@@ -23,7 +23,7 @@ export function Footer({ onSelectView }: FooterProps) {
       <div className="max-w-[1120px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-500">
         <div>
           <span className="font-display font-semibold text-slate-800">
-            极客边缘手册
+            极客玩机
           </span>
           <span className="mx-2" aria-hidden="true">
             ·

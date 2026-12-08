@@ -424,3 +424,40 @@ export async function sendAiSupportChat(payload: {
     return { ok: false, error: 'AI 客服请求失败，请稍后重试。' };
   }
 }
+
+export interface ToolDownloadItem {
+  id: string;
+  name: string;
+  url: string;
+  description?: string;
+  updatedAt: string;
+}
+
+export async function fetchToolDownloads(): Promise<{
+  ok: boolean;
+  tools: ToolDownloadItem[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/tools', { cache: 'no-store' });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      tools?: ToolDownloadItem[];
+      error?: string;
+    };
+    if (!res.ok || !data.ok || !Array.isArray(data.tools)) {
+      return {
+        ok: false,
+        tools: [],
+        error: data.error ?? '获取工具下载列表失败，请稍后重试。',
+      };
+    }
+    return { ok: true, tools: data.tools };
+  } catch {
+    return {
+      ok: false,
+      tools: [],
+      error: '网络连接异常，暂时无法加载工具下载列表。',
+    };
+  }
+}

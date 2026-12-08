@@ -4,7 +4,7 @@ import { HeroSection } from './components/HeroSection';
 import { RootSection } from './components/RootSection';
 import { FreezeSection } from './components/FreezeSection';
 import { AiSupportSection } from './components/AiSupportSection';
-import { InteractiveLab } from './components/InteractiveLab';
+import { ToolsSection } from './components/ToolsSection';
 import { Footer } from './components/Footer';
 import { BookingModal } from './components/BookingModal';
 
@@ -26,7 +26,7 @@ export default function App() {
         {activeView === 'root' && <RootSection />}
         {activeView === 'freeze' && <FreezeSection />}
         {activeView === 'ai-support' && <AiSupportSection />}
-        {activeView === 'lab' && <InteractiveLab />}
+        {activeView === 'tools' && <ToolsSection />}
       </main>
       <Footer onSelectView={setActiveView} />
       <BookingModal

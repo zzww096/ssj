@@ -1,15 +1,20 @@
 import type { PagesEnv, PagesFunction } from '../types';
 import {
+  DEFAULT_TOOL_DOWNLOADS,
   getAiRoutingMode,
   getBookingRecord,
   getKvBinding,
   getStoredGeminiKey,
+  getToolDownloads,
+  isSafeHttpUrl,
   KV_KEY_AI_LAST_EVENT,
   KV_KEY_AI_MODE,
   KV_KEY_GEMINI_API_KEY,
   KV_KEY_GEMINI_META,
+  KV_KEY_TOOLS,
   maskApiKey,
   saveBookingRecord,
+  saveToolDownloads,
   timingSafeEqualStr,
   type AiEventInfo,
   type BookingStatus,
@@ -116,6 +121,34 @@ async function tryDeleteMessage(
 
 function isValidApiKeyFormat(candidate: string): boolean {
   return !candidate.startsWith('/') && /^[A-Za-z0-9_.\-=+/:]{20,256}$/.test(candidate);
+}
+
+function parseToolInput(raw: string): {
+  name: string;
+  url: string;
+  description: string;
+} | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  if (/[|｜]/.test(trimmed)) {
+    const [rawName = '', rawUrl = '', ...rest] = trimmed.split(/[|｜]/);
+    const name = rawName.trim().slice(0, 80);
+    const url = rawUrl.trim().slice(0, 500);
+    const description = rest.join(' ').trim().slice(0, 160);
+    if (!name || !isSafeHttpUrl(url)) return null;
+    return { name, url, description };
+  }
+
+  const tokens = trimmed.split(/\s+/);
+  const urlIdx = tokens.findIndex((t) => /^https?:\/\/\S+$/i.test(t));
+  if (urlIdx <= 0) return null;
+
+  const name = tokens.slice(0, urlIdx).join(' ').trim().slice(0, 80);
+  const url = tokens[urlIdx].trim().slice(0, 500);
+  const description = tokens.slice(urlIdx + 1).join(' ').trim().slice(0, 160);
+  if (!name || !isSafeHttpUrl(url)) return null;
+  return { name, url, description };
 }
 
 async function appendAdminReplyToBooking(params: {
@@ -414,11 +447,19 @@ export const onRequestPost: PagesFunction = async (context) => {
         botToken,
         adminChatId,
         [
-          '远程刷机预约管理员 Bot 已就绪。',
+          '极客玩机管理员 Bot 已就绪。',
           '',
           '接单与回复客户：',
           '- 点击预约单下方按钮（确认接单/需补充信息/暂不受理），将同步更新客户网页进度。',
           '- 直接「引用回复」预约单消息，或发送 /reply <预约单号> <回复内容>，可把文字留言同步给客户查看。',
+          '',
+          '工具下载链接管理（实时同步至网页「工具下载」板块）：',
+          '/tools - 查看当前工具包列表及序号',
+          '/addtool <名称> | <链接> | [备注] - 添加新工具包（也可用空格分隔名称和https链接）',
+          '/edittool <序号> <新名称> | <新链接> | [新备注] - 修改指定序号工具包',
+          '/deltool <序号> - 删除指定序号工具包',
+          '/cleartools - 清空当前工具列表',
+          '/resettools - 恢复默认推荐工具列表',
           '',
           'AI 备用通道与系统指令：',
           '/setgemini <Key> - 存储备用 Gemini API Key 到 KV',
@@ -427,6 +468,198 @@ export const onRequestPost: PagesFunction = async (context) => {
           '/aimode auto|gemini - 切换 AI 优先路由模式',
           '/status - 查看 Workers AI、KV 与备用 Gemini 状态',
         ].join('\n')
+      );
+      return Response.json({ ok: true });
+    }
+
+    if (cmd === '/tools') {
+      const items = await getToolDownloads(context.env);
+      if (items.length === 0) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          '当前工具下载列表为空。\n添加用法：/addtool 工具名称 | https://下载链接 | 备注说明'
+        );
+        return Response.json({ ok: true });
+      }
+      const listText = items
+        .map(
+          (item, idx) =>
+            `${idx + 1}. ${item.name}\n链接：${item.url}${item.description ? `\n说明：${item.description}` : ''}`
+        )
+        .join('\n\n');
+      await sendAdminMessage(
+        botToken,
+        adminChatId,
+        [
+          `【当前工具下载列表（共 ${items.length} 项）】`,
+          '',
+          listText,
+          '',
+          '修改：/edittool 序号 名称 | 链接 | 备注',
+          '删除：/deltool 序号 ｜ 添加：/addtool 名称 | 链接',
+        ].join('\n')
+      );
+      return Response.json({ ok: true });
+    }
+
+    if (cmd === '/addtool') {
+      if (!kv) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          '未检测到 KV 绑定（SETTINGS_KV），无法保存工具下载链接。'
+        );
+        return Response.json({ ok: true });
+      }
+      const parsed = parseToolInput(argText);
+      if (!parsed) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          [
+            '格式不正确。示例：',
+            '/addtool Magisk v28.1 | https://github.com/topjohnwu/Magisk/releases | 官方安装包',
+            '或直接空格分隔：/addtool Magisk官方版 https://github.com/topjohnwu/Magisk/releases',
+            '（链接必须以 http:// 或 https:// 开头）',
+          ].join('\n')
+        );
+        return Response.json({ ok: true });
+      }
+
+      const items = await getToolDownloads(context.env);
+      if (items.length >= 50) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          '工具列表已达上限（50 项），请先使用 /deltool 删除旧条目。'
+        );
+        return Response.json({ ok: true });
+      }
+
+      const now = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+      const nextItems = [
+        ...items,
+        {
+          id: crypto.randomUUID().slice(0, 8),
+          name: parsed.name,
+          url: parsed.url,
+          description: parsed.description || undefined,
+          updatedAt: now,
+        },
+      ];
+      await saveToolDownloads(context.env, nextItems);
+      await sendAdminMessage(
+        botToken,
+        adminChatId,
+        [
+          `已添加工具包（第 ${nextItems.length} 项）：${parsed.name}`,
+          `链接：${parsed.url}`,
+          parsed.description ? `说明：${parsed.description}` : '',
+          '网页「工具下载」板块已实时同步更新。',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      );
+      return Response.json({ ok: true });
+    }
+
+    if (cmd === '/edittool') {
+      if (!kv) {
+        await sendAdminMessage(botToken, adminChatId, '未检测到 KV 绑定（SETTINGS_KV）。');
+        return Response.json({ ok: true });
+      }
+      const idxToken = restArgs[0] ?? '';
+      const targetIndex = Number.parseInt(idxToken, 10) - 1;
+      const bodyStr = restArgs.slice(1).join(' ').trim();
+      const parsed = parseToolInput(bodyStr);
+
+      if (!Number.isInteger(targetIndex) || targetIndex < 0 || !parsed) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          '用法：/edittool <序号> <新名称> | <新链接> | [新备注]\n例如：/edittool 1 Magisk 最新版 | https://example.com/magisk.apk | 推荐下载'
+        );
+        return Response.json({ ok: true });
+      }
+
+      const items = await getToolDownloads(context.env);
+      if (targetIndex >= items.length) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          `序号 ${targetIndex + 1} 超出范围，当前共有 ${items.length} 项（可发送 /tools 查看序号）。`
+        );
+        return Response.json({ ok: true });
+      }
+
+      const now = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+      items[targetIndex] = {
+        ...items[targetIndex],
+        name: parsed.name,
+        url: parsed.url,
+        description: parsed.description || undefined,
+        updatedAt: now,
+      };
+      await saveToolDownloads(context.env, items);
+      await sendAdminMessage(
+        botToken,
+        adminChatId,
+        `已更新第 ${targetIndex + 1} 项工具包：${parsed.name}\n链接：${parsed.url}`
+      );
+      return Response.json({ ok: true });
+    }
+
+    if (cmd === '/deltool') {
+      if (!kv) {
+        await sendAdminMessage(botToken, adminChatId, '未检测到 KV 绑定（SETTINGS_KV）。');
+        return Response.json({ ok: true });
+      }
+      const targetIndex = Number.parseInt(argText, 10) - 1;
+      const items = await getToolDownloads(context.env);
+      if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= items.length) {
+        await sendAdminMessage(
+          botToken,
+          adminChatId,
+          `请输入有效的工具序号（1-${items.length}），可发送 /tools 查看。`
+        );
+        return Response.json({ ok: true });
+      }
+
+      const [removed] = items.splice(targetIndex, 1);
+      await saveToolDownloads(context.env, items);
+      await sendAdminMessage(
+        botToken,
+        adminChatId,
+        `已删除工具包：${removed.name}（剩余 ${items.length} 项）。`
+      );
+      return Response.json({ ok: true });
+    }
+
+    if (cmd === '/cleartools') {
+      if (!kv) {
+        await sendAdminMessage(botToken, adminChatId, '未检测到 KV 绑定（SETTINGS_KV）。');
+        return Response.json({ ok: true });
+      }
+      await saveToolDownloads(context.env, []);
+      await sendAdminMessage(
+        botToken,
+        adminChatId,
+        '已清空所有工具下载链接。之后可使用 /addtool 添加你的自定义工具包。'
+      );
+      return Response.json({ ok: true });
+    }
+
+    if (cmd === '/resettools') {
+      if (!kv) {
+        await sendAdminMessage(botToken, adminChatId, '未检测到 KV 绑定（SETTINGS_KV）。');
+        return Response.json({ ok: true });
+      }
+      await kv.delete(KV_KEY_TOOLS);
+      await sendAdminMessage(
+        botToken,
+        adminChatId,
+        `已恢复默认推荐工具列表（共 ${DEFAULT_TOOL_DOWNLOADS.length} 项）。`
       );
       return Response.json({ ok: true });
     }

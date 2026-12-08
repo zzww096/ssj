@@ -9,6 +9,7 @@ import {
   onRequestPost as bookingStatusPost,
 } from './functions/api/booking-status';
 import { onRequestPost as aiChatPost } from './functions/api/ai-chat';
+import { onRequestGet as toolsGet } from './functions/api/tools';
 import { onRequestPost as telegramWebhookPost } from './functions/api/telegram-webhook';
 import type { EventContext, PagesEnv, PagesFunction } from './functions/types';
 
@@ -23,6 +24,7 @@ const API_ROUTES: Record<string, Partial<Record<string, PagesFunction>>> = {
   '/api/book': { POST: bookPost },
   '/api/booking-status': { GET: bookingStatusGet, POST: bookingStatusPost },
   '/api/ai-chat': { POST: aiChatPost },
+  '/api/tools': { GET: toolsGet },
   '/api/telegram-webhook': { POST: telegramWebhookPost },
 };
 

@@ -5,6 +5,7 @@ export const KV_KEY_GEMINI_META = 'config:gemini_meta';
 export const KV_KEY_AI_MODE = 'config:ai_mode';
 export const KV_KEY_AI_LAST_EVENT = 'stats:ai_last_event';
 export const KV_BOOKING_PREFIX = 'booking:';
+export const KV_KEY_TOOLS = 'config:tool_downloads';
 export const BOOKING_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 
 export type AiRoutingMode = 'auto' | 'gemini_first';
@@ -42,6 +43,64 @@ export interface StoredBookingRecord {
   messages: BookingMessage[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ToolDownloadItem {
+  id: string;
+  name: string;
+  url: string;
+  description?: string;
+  updatedAt: string;
+}
+
+export const DEFAULT_TOOL_DOWNLOADS: ToolDownloadItem[] = [
+  {
+    id: 'platform-tools',
+    name: 'Android SDK Platform-Tools (ADB / Fastboot)',
+    url: 'https://developer.android.com/tools/releases/platform-tools',
+    description: 'Google 官方最新 ADB 与 Fastboot 命令行调试线刷工具包（Windows / macOS / Linux）。',
+    updatedAt: '默认推荐',
+  },
+  {
+    id: 'magisk',
+    name: 'Magisk 官方安装器',
+    url: 'https://github.com/topjohnwu/Magisk/releases',
+    description: '用于修补 boot / init_boot 镜像获取 Root 权限及管理 Zygisk 模块。',
+    updatedAt: '默认推荐',
+  },
+  {
+    id: 'kernelsu',
+    name: 'KernelSU 管理器',
+    url: 'https://github.com/tiann/KernelSU/releases',
+    description: '面向 Android 13+ GKI 2.0 内核的内核级 Root 方案，隐蔽性更佳。',
+    updatedAt: '默认推荐',
+  },
+  {
+    id: 'shizuku',
+    name: 'Shizuku 无线调试授权工具',
+    url: 'https://github.com/RikkaApps/Shizuku/releases',
+    description: '免解锁 BL 与免 Root，通过无线调试为冻结工具提供系统级 API 权限。',
+    updatedAt: '默认推荐',
+  },
+  {
+    id: 'hail',
+    name: '雹 (Hail) 应用冻结工具',
+    url: 'https://github.com/aistra0528/Hail/releases',
+    description: '轻量开源冻结工具，支持 Shizuku、Dhizuku 与 Root 多种工作模式。',
+    updatedAt: '默认推荐',
+  },
+];
+
+export function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function getKvBinding(env: PagesEnv): KVNamespace | undefined {
@@ -142,6 +201,48 @@ export async function getBookingRecord(
     return JSON.parse(raw) as StoredBookingRecord;
   } catch {
     return null;
+  }
+}
+
+export async function getToolDownloads(
+  env: PagesEnv
+): Promise<ToolDownloadItem[]> {
+  const kv = getKvBinding(env);
+  if (!kv) return DEFAULT_TOOL_DOWNLOADS;
+  try {
+    const raw = await kv.get(KV_KEY_TOOLS);
+    if (raw === null) return DEFAULT_TOOL_DOWNLOADS;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return DEFAULT_TOOL_DOWNLOADS;
+    return parsed
+      .filter((item): item is ToolDownloadItem => {
+        if (!item || typeof item !== 'object') return false;
+        const obj = item as Partial<ToolDownloadItem>;
+        return (
+          typeof obj.id === 'string' &&
+          typeof obj.name === 'string' &&
+          obj.name.trim().length > 0 &&
+          typeof obj.url === 'string' &&
+          isSafeHttpUrl(obj.url)
+        );
+      })
+      .slice(0, 50);
+  } catch {
+    return DEFAULT_TOOL_DOWNLOADS;
+  }
+}
+
+export async function saveToolDownloads(
+  env: PagesEnv,
+  items: ToolDownloadItem[]
+): Promise<boolean> {
+  const kv = getKvBinding(env);
+  if (!kv) return false;
+  try {
+    await kv.put(KV_KEY_TOOLS, JSON.stringify(items.slice(0, 50)));
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -3,14 +3,14 @@ export type ActiveView =
   | 'root'
   | 'freeze'
   | 'ai-support'
-  | 'lab';
+  | 'tools';
 
 const NAV_ITEMS: { id: ActiveView; label: string }[] = [
   { id: 'overview', label: '总览' },
   { id: 'root', label: 'Root 教程' },
   { id: 'freeze', label: '免 Root 冻结' },
   { id: 'ai-support', label: 'AI 客服' },
-  { id: 'lab', label: '诊断与指令' },
+  { id: 'tools', label: '工具下载' },
 ];
 
 interface HeaderProps {
@@ -38,7 +38,7 @@ export function Header({
           onClick={() => handleNav('overview')}
           className="font-display text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange-600"
         >
-          极客边缘手册
+          极客玩机
         </button>
 
         {/* Zone 2 (Desktop): Clean single-line view switcher links */}
