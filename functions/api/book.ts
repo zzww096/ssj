@@ -184,6 +184,9 @@ export const onRequestPost: PagesFunction = async (context) => {
                 { text: '需补充信息', callback_data: `info:${bookingId}` },
                 { text: '暂不受理', callback_data: `reject:${bookingId}` },
               ],
+              [
+                { text: '💬 回复此客户', callback_data: `booking:reply:${bookingId}` },
+              ],
             ],
           },
         }),

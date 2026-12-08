@@ -129,9 +129,16 @@ export const onRequestPost: PagesFunction = async (context) => {
               `设备：${record.phoneModel}（${record.systemVersion}）`,
               `客户留言：${messageText}`,
               '',
-              '（在 Telegram 直接引用回复本消息，即可同步回传给客户）',
+              '（点击下方按钮或直接引用回复本消息，即可同步回传给客户）',
             ].join('\n'),
             disable_web_page_preview: true,
+            reply_markup: {
+              inline_keyboard: [
+                [
+                  { text: '💬 回复此客户', callback_data: `booking:reply:${bookingId}` },
+                ],
+              ],
+            },
           }),
         }
       );

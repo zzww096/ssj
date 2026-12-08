@@ -8,11 +8,11 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `src/` | 前端总览（安全警告与各品牌关闭广告指南）、Root / 免 Root 冻结教程、AI 在线客服、设备诊断台与预约弹窗 |
+| `src/` | 前端总览（安全警告与各品牌关闭广告指南）、Root / 免 Root 冻结教程、AI 在线客服、工具下载列表与预约弹窗 |
 | `worker.ts` | Cloudflare Worker 统一入口，路由 `/api/*` 与静态前端资源 |
-| `functions/_lib/kv.ts` | Cloudflare KV 读取与加密掩码辅助工具 |
+| `functions/_lib/kv.ts` | Cloudflare KV 读取、工具列表与加密掩码辅助工具 |
 | `functions/_lib/ai-router.ts` | Workers AI 优先、自动容灾切换 Gemini 的 AI 路由引擎 |
-| `functions/api/*` | `/api/diagnose`、`/api/commands`、`/api/ai-chat`、`/api/book`、`/api/telegram-webhook` 接口实现 |
+| `functions/api/*` | `/api/tools`、`/api/ai-chat`、`/api/book`、`/api/booking-status`、`/api/telegram-webhook` 接口实现 |
 | `wrangler.toml` | Cloudflare Worker 入口、静态资产目录 (`dist`) 与 `AI` 绑定配置（`name` 默认设为 `ssj`） |
 | `server.ts` | 本地开发预览服务（仅本地开发使用，Cloudflare 部署时无需运行） |
 
@@ -96,20 +96,14 @@ curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook"
   }'
 ```
 
-### 管理员 Bot 常用指令（仅限 `TELEGRAM_ADMIN_CHAT_ID` 本人发送有效）
+### 管理员 Bot 可视化按钮与快捷指令（仅限 `TELEGRAM_ADMIN_CHAT_ID` 本人有效）
 
-- **接单与回复客户**：点击预约单下方按钮（确认接单/需补充信息/暂不受理），或直接在 Telegram **引用回复**预约单消息，或发送 `/reply <预约单号> <回复内容>`，均可实时同步至客户网页端的「进度与回复」面板（无需客户注册登录）。
-- **工具下载链接管理**（实时同步至网页「工具下载」板块）：
-  - `/tools`：查看当前所有工具包序号、名称与下载链接
-  - `/addtool <名称> | <链接> | [备注]`：添加新工具包（也可用空格直接分隔名称和 `https://` 链接）
-  - `/edittool <序号> <新名称> | <新链接> | [新备注]`：修改指定序号的工具包
-  - `/deltool <序号>`：删除指定序号的工具包
-  - `/cleartools` / `/resettools`：清空工具列表或恢复默认推荐工具列表
-- `/setgemini <API_KEY>`：将备用 Gemini API Key 存入 Cloudflare KV（防止 Workers AI 免费额度耗尽，Bot 会自动尝试撤回包含明文 Key 的原消息并测通）。
-- `/testgemini`：实时检测当前存储的 Gemini API Key 是否可用。
-- `/delgemini`：删除 KV 中存储的 Gemini API Key。
-- `/aimode auto` 或 `/aimode gemini`：切换 AI 调度策略（默认 `auto` 优先调用 Workers AI，额度不足或异常时自动切换 Gemini）。
-- `/status`：查看 Workers AI 绑定、KV 绑定、备用 Key 掩码状态与最近一次容灾切换记录。
+给 Bot 发送 `/start`（或 `/menu`）即可弹出**内联帖子按钮主面板**，所有日常管理均可直接点按完成，**无需手打指令前缀**：
+
+- **📦 工具下载管理**：点击进入工具列表后，直接点击任意工具序号按钮即可单独修改名称、修改链接、修改/清空备注或删除；点击「➕ 添加新工具包」按 3 步提示直接发送名称、链接、备注即可实时同步至网站「工具下载」板块。
+- **🤖 AI 面板与状态**：一键查看 Workers AI / KV / Gemini Key 状态、切换「自动容灾 / Gemini 优先」路由模式、测试连通性，或点击「🔑 设置 Gemini Key」后直接粘贴 Key 即可自动保存并撤回明文消息。
+- **💬 接单与回复客户**：点击预约卡片或客户补充留言下方的「确认接单 / 需补充信息 / 暂不受理」或「💬 回复此客户」按钮（也可直接引用回复消息），直接发送文字即可同步到客户网页端「进度与回复」面板。
+- **快捷指令（可选）**：仍保留 `/tools`、`/addtool`、`/edittool`、`/deltool`、`/cleartools`、`/resettools`、`/setgemini`、`/testgemini`、`/delgemini`、`/aimode`、`/status`、`/reply`、`/cancel` 供进阶用户使用。
 
 ---
 
