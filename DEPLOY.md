@@ -56,14 +56,18 @@ git push -u origin main
 - 点击 **Add（添加）** -> **Workers AI**
 - **Variable name（变量名称）**：填写 `AI`
 
-### 4.2 绑定 KV Namespace（Settings -> Bindings）
+### 4.2 绑定 KV Namespace（持久化防丢失配置）
 
-用于保存 Telegram 管理员动态录入的备用 **Gemini API Key** 与 AI 调度模式：
+用于保存 Telegram 管理员动态录入的备用 **Gemini API Key**、AI 调度模式及预约单进度数据：
 
-1. 在 Cloudflare Dashboard 左侧菜单 **Storage & Databases -> KV** 点击 **Create a namespace**，名称例如 `ssj-kv`。
-2. 回到 Worker 项目的 **Settings -> Bindings**，点击 **Add** -> **KV namespace**：
-   - **Variable name**：填写 `SETTINGS_KV`
-   - **KV namespace**：选择刚才创建的 `ssj-kv`
+1. 在 Cloudflare Dashboard 左侧菜单 **Storage & Databases -> KV** 找到（或新建）你的 KV 命名空间，复制它的 **Namespace ID**（32 位字符串）。
+2. 打开仓库根目录的 `wrangler.toml`，取消底部 `[[kv_namespaces]]` 的注释并填入真实 ID：
+   ```toml
+   [[kv_namespaces]]
+   binding = "SETTINGS_KV"
+   id = "填入你复制的32位Namespace_ID"
+   ```
+3. 提交推送后，以后每次更新部署都会自动保持 `SETTINGS_KV` 绑定，**不会再被清空**。（`id` 只是命名空间资源编号，不是密钥，可安全写入 `wrangler.toml`；数据本身只有你账号下的 Worker 才能读写。）
 
 ### 4.3 配置 Telegram 管理员密钥（Settings -> Variables and Secrets）
 

@@ -2,6 +2,7 @@ name = "ssj"
 main = "worker.ts"
 compatibility_date = "2026-01-01"
 compatibility_flags = ["nodejs_compat"]
+keep_vars = true
 
 [vars]
 SITE_NAME = "极客边缘手册"
@@ -17,9 +18,8 @@ run_worker_first = ["/api/*"]
 [ai]
 binding = "AI"
 
-# 绑定 Cloudflare KV 用于存储 Telegram 管理员配置的备用 Gemini API Key 与调度状态
-# 请在 Cloudflare Worker -> Settings -> Bindings 添加变量名为 SETTINGS_KV 的 KV Namespace；
-# 或取消下方注释并填入你通过 `npx wrangler kv namespace create SETTINGS_KV` 生成的真实 ID：
+# 重要：wrangler deploy 以 wrangler.toml 为准，未写在这里的 KV 绑定每次重新部署都会被清空！
+# 请务必取消下方 3 行注释，并把 id 换成你在 Cloudflare -> Storage & Databases -> KV 中看到的 Namespace ID：
 # [[kv_namespaces]]
 # binding = "SETTINGS_KV"
-# id = "<YOUR_KV_NAMESPACE_ID>"
+# id = "替换为你的32位KV_Namespace_ID"
