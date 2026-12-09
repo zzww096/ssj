@@ -131,6 +131,25 @@ const RATE_WINDOW_MS = 5 * 60 * 1000;
 const RATE_MAX_REQUESTS = 20;
 const rateMap = new Map<string, number[]>();
 
+function pruneRateMap(now: number): void {
+  for (const [key, timestamps] of rateMap) {
+    const fresh = timestamps.filter((t) => now - t < RATE_WINDOW_MS);
+    if (fresh.length === 0) {
+      rateMap.delete(key);
+    } else if (fresh.length !== timestamps.length) {
+      rateMap.set(key, fresh);
+    }
+  }
+}
+
+// Periodically drop expired rate-limit keys so the map cannot grow
+// unboundedly on a long-running local server.
+const ratePruneTimer = setInterval(
+  () => pruneRateMap(Date.now()),
+  RATE_WINDOW_MS
+);
+ratePruneTimer.unref?.();
+
 function isRateLimited(key: string): boolean {
   const now = Date.now();
   const timestamps = (rateMap.get(key) ?? []).filter(
