@@ -425,12 +425,37 @@ export async function sendAiSupportChat(payload: {
   }
 }
 
+export type ToolOs = 'Windows' | 'macOS' | 'Linux' | 'Android' | '通用';
+
+export interface PlatformToolLink {
+  os: ToolOs;
+  url: string;
+}
+
 export interface ToolDownloadItem {
   id: string;
   name: string;
-  url: string;
+  /** Legacy single download URL; may be absent for platform-only tools. */
+  url?: string;
+  platforms?: PlatformToolLink[];
   description?: string;
   updatedAt: string;
+}
+
+/** All usable download links for a tool: platform links first, then the legacy single URL. */
+export function getToolLinks(tool: ToolDownloadItem): PlatformToolLink[] {
+  const links: PlatformToolLink[] = [];
+  if (Array.isArray(tool.platforms)) {
+    for (const platform of tool.platforms) {
+      if (platform && typeof platform.url === 'string' && platform.url) {
+        links.push(platform);
+      }
+    }
+  }
+  if (links.length === 0 && typeof tool.url === 'string' && tool.url) {
+    links.push({ os: '通用', url: tool.url });
+  }
+  return links;
 }
 
 export async function fetchToolDownloads(): Promise<{
