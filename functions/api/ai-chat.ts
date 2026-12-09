@@ -14,7 +14,22 @@ interface AiChatBody {
   messages?: ChatMessage[];
 }
 
+function asTrimmedString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 export const onRequestPost: PagesFunction = async (context) => {
+  try {
+    return await handleAiChat(context);
+  } catch {
+    return Response.json(
+      { ok: false, error: 'AI 客服服务内部异常，请稍后重试。' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+};
+
+const handleAiChat: PagesFunction = async (context) => {
   let body: AiChatBody;
   try {
     body = (await context.request.json()) as AiChatBody;
@@ -34,6 +49,8 @@ export const onRequestPost: PagesFunction = async (context) => {
   const cleanMessages = rawMessages
     .filter(
       (m) =>
+        Boolean(m) &&
+        typeof m === 'object' &&
         (m.role === 'user' || m.role === 'assistant') &&
         typeof m.content === 'string' &&
         m.content.trim().length > 0
@@ -47,10 +64,13 @@ export const onRequestPost: PagesFunction = async (context) => {
     return Response.json({ ok: false, error: '咨询内容不能为空。' }, { status: 400 });
   }
 
+  const phoneModel = asTrimmedString(body.phoneModel);
+  const systemVersion = asTrimmedString(body.systemVersion);
+  const serviceType = asTrimmedString(body.serviceType);
   const phoneContext = [
-    body.phoneModel ? `手机型号：${body.phoneModel.slice(0, 60)}` : '',
-    body.systemVersion ? `系统版本：${body.systemVersion.slice(0, 50)}` : '',
-    body.serviceType ? `咨询方向：${body.serviceType.slice(0, 30)}` : '',
+    phoneModel ? `手机型号：${phoneModel.slice(0, 60)}` : '',
+    systemVersion ? `系统版本：${systemVersion.slice(0, 50)}` : '',
+    serviceType ? `咨询方向：${serviceType.slice(0, 30)}` : '',
   ]
     .filter(Boolean)
     .join('，');
