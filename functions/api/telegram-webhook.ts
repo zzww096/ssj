@@ -1928,6 +1928,13 @@ async function handleCallbackQuery(
   // Booking status buttons (accept / info / reject)
   const [action = '', bookingId = ''] = data.split(':');
   const cfg = ACTION_CONFIG[action];
+
+  if (!cfg) {
+    // Unknown callback_data: ignore explicitly instead of falling through
+    // to the booking-status branch and reporting a false "已处理".
+    await answerCallback(botToken, cq.id, '未知操作，已忽略。');
+    return Response.json({ ok: true });
+  }
   const now = nowUtcString();
 
   if (cfg && editMsgId && cq.message?.text) {
