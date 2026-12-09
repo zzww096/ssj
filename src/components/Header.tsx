@@ -1,14 +1,18 @@
 export type ActiveView =
   | 'overview'
+  | 'assistant'
   | 'root'
   | 'freeze'
+  | 'diagnose'
   | 'ai-support'
   | 'tools';
 
 const NAV_ITEMS: { id: ActiveView; label: string }[] = [
   { id: 'overview', label: '总览' },
+  { id: 'assistant', label: '游戏助手' },
   { id: 'root', label: 'Root 教程' },
   { id: 'freeze', label: '免 Root 冻结' },
+  { id: 'diagnose', label: '设备诊断' },
   { id: 'ai-support', label: 'AI 客服' },
   { id: 'tools', label: '工具下载' },
 ];
@@ -44,7 +48,7 @@ export function Header({
         {/* Zone 2 (Desktop): Clean single-line view switcher links */}
         <nav
           aria-label="主导航"
-          className="hidden md:flex items-center gap-6 text-sm font-medium"
+          className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeView === item.id;
