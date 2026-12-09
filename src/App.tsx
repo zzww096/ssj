@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 type TabType = 'assistant' | 'tools' | 'ai';
 
 interface PlatformToolLink {
-  os: 'Windows' | 'macOS' | 'Linux' | 'Android';
+  os: 'Windows' | 'macOS' | 'Linux' | 'Android' | '通用';
   url: string;
 }
 
@@ -415,9 +415,9 @@ export default function App() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {tools.map((item) => {
-                  const links = item.platforms && item.platforms.length > 0
+                  const links: PlatformToolLink[] = item.platforms && item.platforms.length > 0
                     ? item.platforms
-                    : (item.url ? [{ os: 'Windows' as const, url: item.url }] : []);
+                    : (item.url ? [{ os: '通用', url: item.url }] : []);
 
                   return (
                     <div key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 flex flex-col justify-between shadow-sm hover:shadow-md transition-shadow">
@@ -448,8 +448,9 @@ export default function App() {
                                 {link.os === 'macOS' && '🍎'}
                                 {link.os === 'Linux' && '🐧'}
                                 {link.os === 'Android' && '🤖'}
+                                {link.os === '通用' && '🌐'}
                               </span>
-                              <span>{link.os} 版</span>
+                              <span>{link.os === '通用' ? '通用直链下载' : `${link.os} 版`}</span>
                               <span className="text-[10px] opacity-75">⬇️</span>
                             </a>
                           ))}

@@ -45,8 +45,10 @@ export interface StoredBookingRecord {
   updatedAt: string;
 }
 
+export type ToolOs = 'Windows' | 'macOS' | 'Linux' | 'Android' | '通用';
+
 export interface PlatformToolLink {
-  os: 'Windows' | 'macOS' | 'Linux' | 'Android';
+  os: ToolOs;
   url: string;
 }
 
@@ -245,7 +247,7 @@ export async function getToolDownloads(
               (p): p is PlatformToolLink =>
                 Boolean(p) &&
                 typeof p === 'object' &&
-                (p.os === 'Windows' || p.os === 'macOS' || p.os === 'Linux' || p.os === 'Android') &&
+                (p.os === 'Windows' || p.os === 'macOS' || p.os === 'Linux' || p.os === 'Android' || p.os === '通用') &&
                 typeof p.url === 'string' &&
                 isSafeHttpUrl(p.url)
             )

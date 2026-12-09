@@ -19,7 +19,9 @@ import {
   type AiEventInfo,
   type BookingStatus,
   type GeminiKeyMeta,
+  type PlatformToolLink,
   type ToolDownloadItem,
+  type ToolOs,
 } from '../_lib/kv';
 import { testGeminiKey } from '../_lib/ai-router';
 
@@ -36,13 +38,39 @@ interface InlineKeyboardMarkup {
   inline_keyboard: InlineButton[][];
 }
 
+function normalizeToolOs(raw: string): ToolOs | null {
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'windows' || lower === 'win') return 'Windows';
+  if (lower === 'macos' || lower === 'mac' || lower === 'darwin') return 'macOS';
+  if (lower === 'linux') return 'Linux';
+  if (lower === 'android' || lower === 'apk') return 'Android';
+  if (lower === '通用' || lower === 'all' || lower === 'universal') return '通用';
+  return null;
+}
+
+function formatOsBadge(os: ToolOs): string {
+  switch (os) {
+    case 'Windows':
+      return '💻 Windows';
+    case 'macOS':
+      return '🍎 macOS';
+    case 'Linux':
+      return '🐧 Linux';
+    case 'Android':
+      return '🤖 Android';
+    default:
+      return '🌐 通用';
+  }
+}
+
 type AdminPendingState =
   | { action: 'setgemini' }
   | { action: 'tool_add_name' }
-  | { action: 'tool_add_url'; name: string }
-  | { action: 'tool_add_desc'; name: string; url: string }
+  | { action: 'tool_add_os'; name: string; platforms?: PlatformToolLink[] }
+  | { action: 'tool_add_url'; name: string; os: ToolOs; platforms?: PlatformToolLink[] }
+  | { action: 'tool_add_desc'; name: string; platforms: PlatformToolLink[] }
   | { action: 'tool_edit_name'; toolId: string }
-  | { action: 'tool_edit_url'; toolId: string }
+  | { action: 'tool_edit_url'; toolId: string; os?: ToolOs }
   | { action: 'tool_edit_desc'; toolId: string }
   | { action: 'booking_reply'; bookingId: string };
 
@@ -330,6 +358,59 @@ function parseToolInput(raw: string): {
   return { name, url, description };
 }
 
+function buildOsSelectionView(
+  name: string,
+  existingPlatforms: PlatformToolLink[] = []
+): {
+  text: string;
+  replyMarkup: InlineKeyboardMarkup;
+} {
+  const existingSet = new Set(existingPlatforms.map((p) => p.os));
+  const labelFor = (os: ToolOs) =>
+    existingSet.has(os) ? `${formatOsBadge(os)} (已添)` : formatOsBadge(os);
+
+  const rows: InlineButton[][] = [
+    [
+      { text: labelFor('Windows'), callback_data: 'tool:add_os:Windows' },
+      { text: labelFor('macOS'), callback_data: 'tool:add_os:macOS' },
+    ],
+    [
+      { text: labelFor('Linux'), callback_data: 'tool:add_os:Linux' },
+      { text: labelFor('Android'), callback_data: 'tool:add_os:Android' },
+    ],
+    [{ text: labelFor('通用'), callback_data: 'tool:add_os:通用' }],
+  ];
+
+  if (existingPlatforms.length > 0) {
+    rows.push([
+      { text: '✅ 选完系统，跳过备注并保存', callback_data: 'tool:add_skip_desc' },
+    ]);
+  }
+  rows.push([{ text: '❌ 取消添加', callback_data: 'tool:list' }]);
+
+  const configuredText =
+    existingPlatforms.length > 0
+      ? [
+          '',
+          '已配置的下载链接：',
+          ...existingPlatforms.map(
+            (p) => `• ${formatOsBadge(p.os)}：${truncateLabel(p.url, 50)}`
+          ),
+        ]
+      : [];
+
+  return {
+    text: [
+      `【添加工具包 · 第 2/4 步：选择适用系统】`,
+      `工具名称：${name}`,
+      ...configuredText,
+      '',
+      '请点击下方按钮选择该下载链接对应的操作系统：',
+    ].join('\n'),
+    replyMarkup: { inline_keyboard: rows },
+  };
+}
+
 function buildToolListView(items: ToolDownloadItem[]): {
   text: string;
   replyMarkup: InlineKeyboardMarkup;
@@ -375,13 +456,17 @@ function buildToolListView(items: ToolDownloadItem[]): {
 
   const lines: string[] = [
     `【工具下载链接管理（共 ${items.length} 项）】`,
-    '点击下方对应序号按钮即可直接编辑名称、链接、备注或删除：',
+    '点击下方对应序号按钮即可直接编辑名称、系统链接、备注或删除：',
     '',
   ];
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
+    const osSummary =
+      item.platforms && item.platforms.length > 0
+        ? `[${item.platforms.map((p) => p.os).join(' / ')}]`
+        : '[通用]';
     const block = [
-      `${i + 1}. ${item.name}`,
+      `${i + 1}. ${item.name} ${osSummary}`,
       `   🔗 ${truncateLabel(item.url || item.platforms?.[0]?.url || '', 60)}`,
       item.description ? `   📝 ${truncateLabel(item.description, 45)}` : '',
     ]
@@ -409,20 +494,19 @@ function buildToolDetailView(
   replyMarkup: InlineKeyboardMarkup;
 } {
   const displayUrl =
-    item.url ||
-    (item.platforms && item.platforms.length > 0
-      ? item.platforms.map((p) => `${p.os}: ${p.url}`).join('\n      ')
-      : '无');
+    item.platforms && item.platforms.length > 0
+      ? item.platforms.map((p) => `\n   • ${formatOsBadge(p.os)}：${p.url}`).join('')
+      : item.url || '无';
   const lines = [
     notice ? `✅ ${notice}\n` : '',
     `【工具详情 · 第 ${index + 1} 项】`,
     '',
     `名称：${item.name}`,
-    `链接：${displayUrl}`,
+    `下载链接：${displayUrl}`,
     `备注：${item.description || '无'}`,
     `更新时间：${item.updatedAt}`,
     '',
-    '点击下方按钮可直接修改对应字段（无需输入指令前缀）：',
+    '点击下方按钮可直接修改对应字段（支持按系统分平台管理）：',
   ].filter((line, idx) => !(idx === 0 && line === ''));
 
   return {
@@ -431,7 +515,7 @@ function buildToolDetailView(
       inline_keyboard: [
         [
           { text: '✏️ 修改名称', callback_data: `tool:edit_name:${item.id}` },
-          { text: '🔗 修改链接', callback_data: `tool:edit_url:${item.id}` },
+          { text: '🔗 管理/修改系统链接', callback_data: `tool:edit_os_menu:${item.id}` },
         ],
         [
           { text: '📝 修改备注', callback_data: `tool:edit_desc:${item.id}` },
@@ -444,6 +528,94 @@ function buildToolDetailView(
         ],
       ],
     },
+  };
+}
+
+function buildToolOsManageView(
+  item: ToolDownloadItem,
+  notice?: string
+): {
+  text: string;
+  replyMarkup: InlineKeyboardMarkup;
+} {
+  const existingPlatforms: PlatformToolLink[] =
+    item.platforms && item.platforms.length > 0
+      ? item.platforms
+      : item.url
+        ? [{ os: '通用', url: item.url }]
+        : [];
+  const existingMap = new Map(existingPlatforms.map((p) => [p.os, p.url]));
+
+  const rows: InlineButton[][] = [
+    [
+      {
+        text: existingMap.has('Windows') ? '💻 更新 Windows' : '💻 添加 Windows',
+        callback_data: `tool:edit_os_pick:${item.id}:Windows`,
+      },
+      {
+        text: existingMap.has('macOS') ? '🍎 更新 macOS' : '🍎 添加 macOS',
+        callback_data: `tool:edit_os_pick:${item.id}:macOS`,
+      },
+    ],
+    [
+      {
+        text: existingMap.has('Linux') ? '🐧 更新 Linux' : '🐧 添加 Linux',
+        callback_data: `tool:edit_os_pick:${item.id}:Linux`,
+      },
+      {
+        text: existingMap.has('Android') ? '🤖 更新 Android' : '🤖 添加 Android',
+        callback_data: `tool:edit_os_pick:${item.id}:Android`,
+      },
+    ],
+    [
+      {
+        text: existingMap.has('通用') ? '🌐 更新通用链接' : '🌐 添加通用链接',
+        callback_data: `tool:edit_os_pick:${item.id}:通用`,
+      },
+    ],
+  ];
+
+  if (existingPlatforms.length > 1) {
+    for (let i = 0; i < existingPlatforms.length; i += 2) {
+      const delRow: InlineButton[] = [
+        {
+          text: `🗑️ 移除 ${existingPlatforms[i].os}`,
+          callback_data: `tool:del_os:${item.id}:${existingPlatforms[i].os}`,
+        },
+      ];
+      if (existingPlatforms[i + 1]) {
+        delRow.push({
+          text: `🗑️ 移除 ${existingPlatforms[i + 1].os}`,
+          callback_data: `tool:del_os:${item.id}:${existingPlatforms[i + 1].os}`,
+        });
+      }
+      rows.push(delRow);
+    }
+  }
+
+  rows.push([
+    { text: '« 返回工具详情', callback_data: `tool:item:${item.id}` },
+    { text: '« 返回列表', callback_data: 'tool:list' },
+  ]);
+
+  const currentLines =
+    existingPlatforms.length > 0
+      ? existingPlatforms.map((p) => `• ${formatOsBadge(p.os)}：${p.url}`)
+      : ['暂无链接'];
+
+  return {
+    text: [
+      notice ? `✅ ${notice}\n` : '',
+      `【管理系统下载链接 · ${item.name}】`,
+      '',
+      '当前已配置的链接：',
+      ...currentLines,
+      '',
+      '点击下方对应系统按钮即可添加或修改该系统的专属下载链接：',
+    ]
+      .filter((line, idx) => !(idx === 0 && line === ''))
+      .join('\n'),
+    replyMarkup: { inline_keyboard: rows },
   };
 }
 
@@ -657,11 +829,11 @@ async function createAndShowNewTool(params: {
   botToken: string;
   adminChatId: string;
   name: string;
-  url: string;
+  platforms: PlatformToolLink[];
   description: string;
   editMessageId?: number;
 }): Promise<void> {
-  const { env, kv, botToken, adminChatId, name, url, description, editMessageId } =
+  const { env, kv, botToken, adminChatId, name, platforms, description, editMessageId } =
     params;
   const items = await getToolDownloads(env);
   if (items.length >= 50) {
@@ -678,10 +850,15 @@ async function createAndShowNewTool(params: {
     return;
   }
 
+  const normalizedPlatforms = platforms.map((p) => ({
+    os: p.os,
+    url: p.url.trim().slice(0, 500),
+  }));
+
   const newItem: ToolDownloadItem = {
     id: crypto.randomUUID().slice(0, 8),
     name: name.trim().slice(0, 80),
-    url: url.trim().slice(0, 500),
+    platforms: normalizedPlatforms,
     description: description.trim().slice(0, 160) || undefined,
     updatedAt: nowUtcString(),
   };
@@ -765,19 +942,28 @@ async function handlePendingTextInput(params: {
       );
       return;
     }
-    await setPendingState(kv, { action: 'tool_add_url', name: cleanName });
+    await setPendingState(kv, {
+      action: 'tool_add_os',
+      name: cleanName,
+      platforms: [],
+    });
+    const osView = buildOsSelectionView(cleanName, []);
     await sendAdminMessage(
       botToken,
       adminChatId,
-      [
-        '【添加工具包 · 第 2/3 步】',
-        `已记录名称：${cleanName}`,
-        '',
-        '请直接发送「下载链接」（必须以 http:// 或 https:// 开头，无需指令前缀）：',
-      ].join('\n'),
-      {
-        inline_keyboard: [[{ text: '❌ 取消添加', callback_data: 'tool:list' }]],
-      }
+      osView.text,
+      osView.replyMarkup
+    );
+    return;
+  }
+
+  if (pending.action === 'tool_add_os') {
+    const osView = buildOsSelectionView(pending.name, pending.platforms ?? []);
+    await sendAdminMessage(
+      botToken,
+      adminChatId,
+      `请先点击下方按钮选择操作系统：\n\n${osView.text}`,
+      osView.replyMarkup
     );
     return;
   }
@@ -788,30 +974,42 @@ async function handlePendingTextInput(params: {
       await sendAdminMessage(
         botToken,
         adminChatId,
-        '链接格式无效，必须以 http:// 或 https:// 开头。请重新发送下载链接：',
+        `链接格式无效，必须以 http:// 或 https:// 开头。请重新发送「${formatOsBadge(pending.os)}」的下载链接：`,
         {
-          inline_keyboard: [[{ text: '❌ 取消添加', callback_data: 'tool:list' }]],
+          inline_keyboard: [
+            [{ text: '« 重新选择系统', callback_data: 'tool:add_more_os' }],
+            [{ text: '❌ 取消添加', callback_data: 'tool:list' }],
+          ],
         }
       );
       return;
     }
+
+    const prevPlatforms = (pending.platforms ?? []).filter((p) => p.os !== pending.os);
+    const nextPlatforms: PlatformToolLink[] = [
+      ...prevPlatforms,
+      { os: pending.os, url: cleanUrl },
+    ];
+
     await setPendingState(kv, {
       action: 'tool_add_desc',
       name: pending.name,
-      url: cleanUrl,
+      platforms: nextPlatforms,
     });
     await sendAdminMessage(
       botToken,
       adminChatId,
       [
-        '【添加工具包 · 第 3/3 步】',
+        '【添加工具包 · 第 4/4 步】',
         `名称：${pending.name}`,
-        `链接：${cleanUrl}`,
+        '已添加的下载链接：',
+        ...nextPlatforms.map((p) => `• ${formatOsBadge(p.os)}：${p.url}`),
         '',
-        '请直接发送「简短备注说明」（例如：官方安装包），或点击下方按钮跳过直接保存：',
+        '如需继续为该工具添加其他系统版本，请点击「➕ 继续添加其他系统链接」；否则请直接发送「简短备注说明」完成保存，或点击跳过备注：',
       ].join('\n'),
       {
         inline_keyboard: [
+          [{ text: '➕ 继续添加其他系统链接', callback_data: 'tool:add_more_os' }],
           [{ text: '⏭️ 跳过备注并立即保存', callback_data: 'tool:add_skip_desc' }],
           [{ text: '❌ 取消添加', callback_data: 'tool:list' }],
         ],
@@ -828,7 +1026,7 @@ async function handlePendingTextInput(params: {
       botToken,
       adminChatId,
       name: pending.name,
-      url: pending.url,
+      platforms: pending.platforms,
       description: cleanDesc,
     });
     return;
@@ -870,22 +1068,32 @@ async function handlePendingTextInput(params: {
       notice = '工具名称已更新';
     } else if (pending.action === 'tool_edit_url') {
       const cleanUrl = text.trim().slice(0, 500);
+      const targetOs: ToolOs = pending.os ?? '通用';
       if (!isSafeHttpUrl(cleanUrl)) {
         await sendAdminMessage(
           botToken,
           adminChatId,
-          '链接格式无效，必须以 http:// 或 https:// 开头。请重新发送链接：',
+          `链接格式无效，必须以 http:// 或 https:// 开头。请重新发送「${formatOsBadge(targetOs)}」的下载链接：`,
           {
             inline_keyboard: [
-              [{ text: '❌ 取消修改', callback_data: `tool:item:${target.id}` }],
+              [{ text: '❌ 取消修改', callback_data: `tool:edit_os_menu:${target.id}` }],
             ],
           }
         );
         return;
       }
-      target.url = cleanUrl;
-      delete target.platforms;
-      notice = '下载链接已更新';
+
+      const existingPlatforms: PlatformToolLink[] =
+        target.platforms && target.platforms.length > 0
+          ? target.platforms
+          : target.url
+            ? [{ os: '通用', url: target.url }]
+            : [];
+      const updatedPlatforms = existingPlatforms.filter((p) => p.os !== targetOs);
+      updatedPlatforms.push({ os: targetOs, url: cleanUrl });
+      target.platforms = updatedPlatforms;
+      delete target.url;
+      notice = `${formatOsBadge(targetOs)} 下载链接已更新`;
     } else {
       const cleanDesc = text.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160);
       target.description = cleanDesc || undefined;
@@ -1016,7 +1224,7 @@ async function handleCallbackQuery(
       botToken,
       adminChatId,
       [
-        '【添加工具包 · 第 1/3 步】',
+        '【添加工具包 · 第 1/4 步】',
         '',
         '请直接发送新工具包的「名称」（例如：Magisk v28.1），无需输入任何指令前缀：',
       ].join('\n'),
@@ -1029,13 +1237,13 @@ async function handleCallbackQuery(
     return Response.json({ ok: true });
   }
 
-  if (data === 'tool:add_skip_desc') {
+  if (data.startsWith('tool:add_os:')) {
     if (!kv) {
       await answerCallback(botToken, cq.id, '未检测到 KV 绑定。', true);
       return Response.json({ ok: true });
     }
     const pending = await getPendingState(kv);
-    if (!pending || pending.action !== 'tool_add_desc') {
+    if (!pending || pending.action !== 'tool_add_os') {
       await answerCallback(
         botToken,
         cq.id,
@@ -1044,17 +1252,223 @@ async function handleCallbackQuery(
       );
       return Response.json({ ok: true });
     }
+    const selectedOs = normalizeToolOs(data.slice('tool:add_os:'.length));
+    if (!selectedOs) {
+      await answerCallback(botToken, cq.id, '系统类型无效', true);
+      return Response.json({ ok: true });
+    }
+    await setPendingState(kv, {
+      action: 'tool_add_url',
+      name: pending.name,
+      os: selectedOs,
+      platforms: pending.platforms ?? [],
+    });
+    await sendOrEditPanel(
+      botToken,
+      adminChatId,
+      [
+        '【添加工具包 · 第 3/4 步】',
+        `名称：${pending.name}`,
+        `已选系统：${formatOsBadge(selectedOs)}`,
+        '',
+        `请直接发送「${formatOsBadge(selectedOs)}」对应的下载链接（必须以 http:// 或 https:// 开头）：`,
+      ].join('\n'),
+      {
+        inline_keyboard: [
+          [{ text: '« 重新选择系统', callback_data: 'tool:add_more_os' }],
+          [{ text: '❌ 取消添加', callback_data: 'tool:list' }],
+        ],
+      },
+      editMsgId
+    );
+    await answerCallback(botToken, cq.id, `已选择 ${selectedOs}`);
+    return Response.json({ ok: true });
+  }
+
+  if (data === 'tool:add_more_os') {
+    if (!kv) {
+      await answerCallback(botToken, cq.id, '未检测到 KV 绑定。', true);
+      return Response.json({ ok: true });
+    }
+    const pending = await getPendingState(kv);
+    if (
+      !pending ||
+      (pending.action !== 'tool_add_desc' &&
+        pending.action !== 'tool_add_url' &&
+        pending.action !== 'tool_add_os')
+    ) {
+      await answerCallback(
+        botToken,
+        cq.id,
+        '当前新增流程已过期或已取消，请重新点击添加。',
+        true
+      );
+      return Response.json({ ok: true });
+    }
+    const platforms = pending.platforms ?? [];
+    await setPendingState(kv, {
+      action: 'tool_add_os',
+      name: pending.name,
+      platforms,
+    });
+    const osView = buildOsSelectionView(pending.name, platforms);
+    await sendOrEditPanel(
+      botToken,
+      adminChatId,
+      osView.text,
+      osView.replyMarkup,
+      editMsgId
+    );
+    await answerCallback(botToken, cq.id);
+    return Response.json({ ok: true });
+  }
+
+  if (data === 'tool:add_skip_desc') {
+    if (!kv) {
+      await answerCallback(botToken, cq.id, '未检测到 KV 绑定。', true);
+      return Response.json({ ok: true });
+    }
+    const pending = await getPendingState(kv);
+    if (
+      !pending ||
+      (pending.action !== 'tool_add_desc' && pending.action !== 'tool_add_os')
+    ) {
+      await answerCallback(
+        botToken,
+        cq.id,
+        '当前新增流程已过期或已取消，请重新点击添加。',
+        true
+      );
+      return Response.json({ ok: true });
+    }
+    const platforms = pending.platforms ?? [];
+    if (platforms.length === 0) {
+      await answerCallback(botToken, cq.id, '请至少先添加一个系统的下载链接。', true);
+      return Response.json({ ok: true });
+    }
     await createAndShowNewTool({
       env: context.env,
       kv,
       botToken,
       adminChatId,
       name: pending.name,
-      url: pending.url,
+      platforms,
       description: '',
       editMessageId: editMsgId,
     });
     await answerCallback(botToken, cq.id, '已保存工具包');
+    return Response.json({ ok: true });
+  }
+
+  if (data.startsWith('tool:edit_os_menu:')) {
+    await clearPendingState(kv);
+    const toolId = data.slice('tool:edit_os_menu:'.length);
+    const items = await getToolDownloads(context.env);
+    const target = items.find((item) => item.id === toolId);
+    if (!target) {
+      await answerCallback(botToken, cq.id, '未找到该工具包，请刷新列表。', true);
+      return Response.json({ ok: true });
+    }
+    const osManage = buildToolOsManageView(target);
+    await sendOrEditPanel(
+      botToken,
+      adminChatId,
+      osManage.text,
+      osManage.replyMarkup,
+      editMsgId
+    );
+    await answerCallback(botToken, cq.id);
+    return Response.json({ ok: true });
+  }
+
+  if (data.startsWith('tool:edit_os_pick:')) {
+    if (!kv) {
+      await answerCallback(botToken, cq.id, '未检测到 KV 绑定。', true);
+      return Response.json({ ok: true });
+    }
+    const rest = data.slice('tool:edit_os_pick:'.length);
+    const lastColon = rest.lastIndexOf(':');
+    const toolId = lastColon > 0 ? rest.slice(0, lastColon) : '';
+    const osRaw = lastColon > 0 ? rest.slice(lastColon + 1) : '';
+    const selectedOs = normalizeToolOs(osRaw);
+
+    const items = await getToolDownloads(context.env);
+    const target = items.find((item) => item.id === toolId);
+    if (!target || !selectedOs) {
+      await answerCallback(botToken, cq.id, '参数无效或工具不存在。', true);
+      return Response.json({ ok: true });
+    }
+
+    const currentUrl =
+      target.platforms?.find((p) => p.os === selectedOs)?.url ||
+      (selectedOs === '通用' ? target.url : undefined) ||
+      '暂无';
+
+    await setPendingState(kv, {
+      action: 'tool_edit_url',
+      toolId: target.id,
+      os: selectedOs,
+    });
+    await sendOrEditPanel(
+      botToken,
+      adminChatId,
+      [
+        `【设置系统下载链接 · ${formatOsBadge(selectedOs)}】`,
+        `工具：${target.name}`,
+        `当前链接：${currentUrl}`,
+        '',
+        `请直接发送「${formatOsBadge(selectedOs)}」的新下载链接（需以 http:// 或 https:// 开头）：`,
+      ].join('\n'),
+      {
+        inline_keyboard: [
+          [{ text: '❌ 取消并返回', callback_data: `tool:edit_os_menu:${target.id}` }],
+        ],
+      },
+      editMsgId
+    );
+    await answerCallback(botToken, cq.id);
+    return Response.json({ ok: true });
+  }
+
+  if (data.startsWith('tool:del_os:')) {
+    if (!kv) {
+      await answerCallback(botToken, cq.id, '未检测到 KV 绑定。', true);
+      return Response.json({ ok: true });
+    }
+    const rest = data.slice('tool:del_os:'.length);
+    const lastColon = rest.lastIndexOf(':');
+    const toolId = lastColon > 0 ? rest.slice(0, lastColon) : '';
+    const osRaw = lastColon > 0 ? rest.slice(lastColon + 1) : '';
+    const targetOs = normalizeToolOs(osRaw);
+
+    const items = await getToolDownloads(context.env);
+    const idx = items.findIndex((item) => item.id === toolId);
+    if (idx === -1 || !targetOs) {
+      await answerCallback(botToken, cq.id, '工具或系统不存在。', true);
+      return Response.json({ ok: true });
+    }
+
+    const target = items[idx];
+    const currentPlatforms = target.platforms ?? [];
+    if (currentPlatforms.length <= 1) {
+      await answerCallback(botToken, cq.id, '至少保留一个系统链接，如需删除整个工具请点「删除此工具」。', true);
+      return Response.json({ ok: true });
+    }
+
+    target.platforms = currentPlatforms.filter((p) => p.os !== targetOs);
+    target.updatedAt = nowUtcString();
+    items[idx] = target;
+    await saveToolDownloads(context.env, items);
+
+    const osManage = buildToolOsManageView(target, `已移除 ${targetOs} 链接，网站已实时同步`);
+    await sendOrEditPanel(
+      botToken,
+      adminChatId,
+      osManage.text,
+      osManage.replyMarkup,
+      editMsgId
+    );
+    await answerCallback(botToken, cq.id, `已移除 ${targetOs}`);
     return Response.json({ ok: true });
   }
 
@@ -1082,10 +1496,23 @@ async function handleCallbackQuery(
       return Response.json({ ok: true });
     }
 
+    if (field === 'edit_url') {
+      const osManage = buildToolOsManageView(target);
+      await sendOrEditPanel(
+        botToken,
+        adminChatId,
+        osManage.text,
+        osManage.replyMarkup,
+        editMsgId
+      );
+      await answerCallback(botToken, cq.id);
+      return Response.json({ ok: true });
+    }
+
     const actionMap: Record<
       string,
       {
-        pendingAction: 'tool_edit_name' | 'tool_edit_url' | 'tool_edit_desc';
+        pendingAction: 'tool_edit_name' | 'tool_edit_desc';
         label: string;
         current: string;
         hint: string;
@@ -1096,12 +1523,6 @@ async function handleCallbackQuery(
         label: '新名称',
         current: target.name,
         hint: '请直接发送新的工具名称（无需输入指令前缀）：',
-      },
-      edit_url: {
-        pendingAction: 'tool_edit_url',
-        label: '新下载链接',
-        current: target.url || target.platforms?.[0]?.url || '',
-        hint: '请直接发送新的下载链接（需以 http:// 或 https:// 开头，无需指令前缀）：',
       },
       edit_desc: {
         pendingAction: 'tool_edit_desc',
@@ -1702,7 +2123,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         await sendAdminMessage(
           botToken,
           adminChatId,
-          '【添加工具包 · 第 1/3 步】\n请直接发送新工具包的「名称」（无需输入指令前缀）：',
+          '【添加工具包 · 第 1/4 步】\n请直接发送新工具包的「名称」（无需输入指令前缀）：',
           {
             inline_keyboard: [[{ text: '❌ 取消添加', callback_data: 'tool:list' }]],
           }
@@ -1724,13 +2145,18 @@ export const onRequestPost: PagesFunction = async (context) => {
         return Response.json({ ok: true });
       }
 
+      const words = parsed.name.split(/\s+/);
+      const lastWordOs = words.length > 1 ? normalizeToolOs(words[words.length - 1]) : null;
+      const resolvedName = lastWordOs ? words.slice(0, -1).join(' ') : parsed.name;
+      const resolvedOs: ToolOs = lastWordOs ?? '通用';
+
       await createAndShowNewTool({
         env: context.env,
         kv,
         botToken,
         adminChatId,
-        name: parsed.name,
-        url: parsed.url,
+        name: resolvedName,
+        platforms: [{ os: resolvedOs, url: parsed.url }],
         description: parsed.description,
       });
       return Response.json({ ok: true });
@@ -1771,11 +2197,16 @@ export const onRequestPost: PagesFunction = async (context) => {
         return Response.json({ ok: true });
       }
 
+      const words = parsed.name.split(/\s+/);
+      const lastWordOs = words.length > 1 ? normalizeToolOs(words[words.length - 1]) : null;
+      const resolvedName = lastWordOs ? words.slice(0, -1).join(' ') : parsed.name;
+      const resolvedOs: ToolOs = lastWordOs ?? '通用';
+
       items[targetIndex] = {
         ...items[targetIndex],
-        name: parsed.name,
-        url: parsed.url,
-        platforms: undefined,
+        name: resolvedName,
+        url: undefined,
+        platforms: [{ os: resolvedOs, url: parsed.url }],
         description: parsed.description || undefined,
         updatedAt: nowUtcString(),
       };
