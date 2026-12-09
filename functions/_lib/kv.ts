@@ -45,10 +45,16 @@ export interface StoredBookingRecord {
   updatedAt: string;
 }
 
+export interface PlatformToolLink {
+  os: 'Windows' | 'macOS' | 'Linux' | 'Android';
+  url: string;
+}
+
 export interface ToolDownloadItem {
   id: string;
   name: string;
-  url: string;
+  url?: string; // backward compatibility
+  platforms?: PlatformToolLink[];
   description?: string;
   updatedAt: string;
 }
@@ -57,35 +63,47 @@ export const DEFAULT_TOOL_DOWNLOADS: ToolDownloadItem[] = [
   {
     id: 'platform-tools',
     name: 'Android SDK Platform-Tools (ADB / Fastboot)',
-    url: 'https://developer.android.com/tools/releases/platform-tools',
-    description: 'Google 官方最新 ADB 与 Fastboot 命令行调试线刷工具包（Windows / macOS / Linux）。',
+    platforms: [
+      { os: 'Windows', url: 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip' },
+      { os: 'macOS', url: 'https://dl.google.com/android/repository/platform-tools-latest-darwin.zip' },
+      { os: 'Linux', url: 'https://dl.google.com/android/repository/platform-tools-latest-linux.zip' },
+    ],
+    description: 'Google 官方最新 ADB 与 Fastboot 命令行调试线刷工具包（分平台直连下载）。',
     updatedAt: '默认推荐',
   },
   {
     id: 'magisk',
-    name: 'Magisk 官方安装器',
-    url: 'https://github.com/topjohnwu/Magisk/releases',
+    name: 'Magisk 官方安装器 (APK)',
+    platforms: [
+      { os: 'Android', url: 'https://github.com/topjohnwu/Magisk/releases/latest' },
+    ],
     description: '用于修补 boot / init_boot 镜像获取 Root 权限及管理 Zygisk 模块。',
     updatedAt: '默认推荐',
   },
   {
     id: 'kernelsu',
-    name: 'KernelSU 管理器',
-    url: 'https://github.com/tiann/KernelSU/releases',
+    name: 'KernelSU 管理器 (APK)',
+    platforms: [
+      { os: 'Android', url: 'https://github.com/tiann/KernelSU/releases/latest' },
+    ],
     description: '面向 Android 13+ GKI 2.0 内核的内核级 Root 方案，隐蔽性更佳。',
     updatedAt: '默认推荐',
   },
   {
     id: 'shizuku',
-    name: 'Shizuku 无线调试授权工具',
-    url: 'https://github.com/RikkaApps/Shizuku/releases',
+    name: 'Shizuku 无线调试授权工具 (APK)',
+    platforms: [
+      { os: 'Android', url: 'https://github.com/RikkaApps/Shizuku/releases/latest' },
+    ],
     description: '免解锁 BL 与免 Root，通过无线调试为冻结工具提供系统级 API 权限。',
     updatedAt: '默认推荐',
   },
   {
     id: 'hail',
-    name: '雹 (Hail) 应用冻结工具',
-    url: 'https://github.com/aistra0528/Hail/releases',
+    name: '雹 (Hail) 应用冻结工具 (APK)',
+    platforms: [
+      { os: 'Android', url: 'https://github.com/aistra0528/Hail/releases/latest' },
+    ],
     description: '轻量开源冻结工具，支持 Shizuku、Dhizuku 与 Root 多种工作模式。',
     updatedAt: '默认推荐',
   },

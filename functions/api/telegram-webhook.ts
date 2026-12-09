@@ -382,7 +382,7 @@ function buildToolListView(items: ToolDownloadItem[]): {
     const item = items[i];
     const block = [
       `${i + 1}. ${item.name}`,
-      `   🔗 ${truncateLabel(item.url, 60)}`,
+      `   🔗 ${truncateLabel(item.url || item.platforms?.[0]?.url || '', 60)}`,
       item.description ? `   📝 ${truncateLabel(item.description, 45)}` : '',
     ]
       .filter(Boolean)
@@ -1094,7 +1094,7 @@ async function handleCallbackQuery(
       edit_url: {
         pendingAction: 'tool_edit_url',
         label: '新下载链接',
-        current: target.url,
+        current: target.url || target.platforms?.[0]?.url || '',
         hint: '请直接发送新的下载链接（需以 http:// 或 https:// 开头，无需指令前缀）：',
       },
       edit_desc: {
