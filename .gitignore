@@ -9,3 +9,20 @@ coverage/
 !.env.example
 .kv-local.json
 .wrangler/
+
+# Editors / IDEs
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
+
+# OS files
+Thumbs.db
+Desktop.ini
+
+# Large binaries must not be committed at the repo root;
+# distribute them via GitHub Releases instead.
+# (public/downloads/ is intentionally served by the site and is NOT ignored.)
+/*.apk
