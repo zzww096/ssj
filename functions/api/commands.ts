@@ -2,12 +2,15 @@ import type { PagesFunction } from '../types';
 
 export const onRequestGet: PagesFunction = async (context) => {
   const url = new URL(context.request.url);
-  const pkg = (url.searchParams.get('pkg') ?? 'com.example.app').replace(
-    /[^a-zA-Z0-9._-]/g,
-    ''
-  );
+  const pkg =
+    (url.searchParams.get('pkg') ?? '').replace(/[^a-zA-Z0-9._-]/g, '') ||
+    'com.example.app';
   const mode = url.searchParams.get('mode') ?? 'shizuku';
-  const androidVersion = Number(url.searchParams.get('androidVersion') ?? '14');
+  const parsedVersion = Number(url.searchParams.get('androidVersion') ?? '14');
+  const androidVersion =
+    Number.isFinite(parsedVersion) && parsedVersion > 0
+      ? Math.trunc(parsedVersion)
+      : 14;
 
   const partition = androidVersion >= 13 ? 'init_boot' : 'boot';
 
