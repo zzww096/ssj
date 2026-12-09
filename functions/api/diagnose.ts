@@ -135,13 +135,35 @@ function evaluateDevice(
   };
 }
 
+const KNOWN_BRANDS = new Set([
+  'xiaomi',
+  'huawei',
+  'samsung',
+  'pixel',
+  'oneplus',
+  'oppo',
+  'vivo',
+  'honor',
+  'other',
+]);
+
+function normalizeBrand(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const brand = value.trim().toLowerCase();
+  return KNOWN_BRANDS.has(brand) ? brand : 'other';
+}
+
+function normalizeAndroidVersion(value: unknown, fallback = 14): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(num) && num > 0 ? Math.trunc(num) : fallback;
+}
+
 export const onRequestPost: PagesFunction = async (context) => {
   try {
     const body = (await context.request.json()) as Partial<DiagnoseInput>;
     const input: DiagnoseInput = {
-      brand: typeof body.brand === 'string' ? body.brand : 'pixel',
-      androidVersion:
-        typeof body.androidVersion === 'number' ? body.androidVersion : 14,
+      brand: normalizeBrand(body.brand, 'pixel'),
+      androidVersion: normalizeAndroidVersion(body.androidVersion),
       bootloaderUnlocked: Boolean(body.bootloaderUnlocked),
       hasPc: body.hasPc !== false,
       goal: body.goal === 'root' ? 'root' : 'freeze',
@@ -174,8 +196,10 @@ export const onRequestPost: PagesFunction = async (context) => {
 
 export const onRequestGet: PagesFunction = async (context) => {
   const url = new URL(context.request.url);
-  const brand = url.searchParams.get('brand') ?? 'xiaomi';
-  const androidVersion = Number(url.searchParams.get('androidVersion') ?? '14');
+  const brand = normalizeBrand(url.searchParams.get('brand'), 'xiaomi');
+  const androidVersion = normalizeAndroidVersion(
+    url.searchParams.get('androidVersion')
+  );
   const goal = url.searchParams.get('goal') === 'root' ? 'root' : 'freeze';
   const hasPc = url.searchParams.get('hasPc') !== 'false';
   const bootloaderUnlocked = url.searchParams.get('unlocked') === 'true';
