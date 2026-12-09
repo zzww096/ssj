@@ -51,10 +51,19 @@ export const onRequestPost: PagesFunction = async (context) => {
   const systemVersion = sanitizeField(raw.systemVersion, 60);
   const contact = sanitizeField(raw.contact, 80);
   const notes = sanitizeField(raw.notes, 300);
+  if (
+    raw.serviceType !== undefined &&
+    raw.serviceType !== 'root' &&
+    raw.serviceType !== 'freeze' &&
+    raw.serviceType !== 'unbrick'
+  ) {
+    return Response.json(
+      { ok: false, error: '服务类型无效，请选择 Root、免 Root 冻结或救砖恢复。' },
+      { status: 400 }
+    );
+  }
   const serviceType: BookingPayload['serviceType'] =
-    raw.serviceType === 'root' ||
-    raw.serviceType === 'freeze' ||
-    raw.serviceType === 'unbrick'
+    raw.serviceType === 'freeze' || raw.serviceType === 'unbrick'
       ? raw.serviceType
       : 'root';
   const bootloaderUnlocked = Boolean(raw.bootloaderUnlocked);
