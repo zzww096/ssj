@@ -6,8 +6,10 @@ interface FooterProps {
 
 const FOOTER_LINKS: { id: ActiveView; label: string }[] = [
   { id: 'overview', label: '总览' },
+  { id: 'assistant', label: '游戏助手' },
   { id: 'root', label: 'Root 教程' },
   { id: 'freeze', label: '免 Root 冻结' },
+  { id: 'diagnose', label: '设备诊断' },
   { id: 'ai-support', label: 'AI 客服' },
   { id: 'tools', label: '工具下载' },
 ];
