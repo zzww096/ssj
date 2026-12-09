@@ -408,12 +408,17 @@ function buildToolDetailView(
   text: string;
   replyMarkup: InlineKeyboardMarkup;
 } {
+  const displayUrl =
+    item.url ||
+    (item.platforms && item.platforms.length > 0
+      ? item.platforms.map((p) => `${p.os}: ${p.url}`).join('\n      ')
+      : '无');
   const lines = [
     notice ? `✅ ${notice}\n` : '',
     `【工具详情 · 第 ${index + 1} 项】`,
     '',
     `名称：${item.name}`,
-    `链接：${item.url}`,
+    `链接：${displayUrl}`,
     `备注：${item.description || '无'}`,
     `更新时间：${item.updatedAt}`,
     '',
@@ -879,6 +884,7 @@ async function handlePendingTextInput(params: {
         return;
       }
       target.url = cleanUrl;
+      delete target.platforms;
       notice = '下载链接已更新';
     } else {
       const cleanDesc = text.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 160);
@@ -1181,7 +1187,7 @@ async function handleCallbackQuery(
         '【确认删除工具包？】',
         '',
         `名称：${target.name}`,
-        `链接：${target.url}`,
+        `链接：${target.url || target.platforms?.[0]?.url || '多平台链接'}`,
         '',
         '删除后网站「工具下载」板块将不再显示该项。',
       ].join('\n'),
@@ -1769,6 +1775,7 @@ export const onRequestPost: PagesFunction = async (context) => {
         ...items[targetIndex],
         name: parsed.name,
         url: parsed.url,
+        platforms: undefined,
         description: parsed.description || undefined,
         updatedAt: nowUtcString(),
       };

@@ -10,6 +10,7 @@ interface AiChatBody {
   phoneModel?: string;
   systemVersion?: string;
   serviceType?: string;
+  message?: string;
   messages?: ChatMessage[];
 }
 
@@ -21,7 +22,11 @@ export const onRequestPost: PagesFunction = async (context) => {
     return Response.json({ ok: false, error: '请求格式无效。' }, { status: 400 });
   }
 
-  const rawMessages = Array.isArray(body.messages) ? body.messages.slice(-8) : [];
+  const rawMessages: ChatMessage[] = Array.isArray(body.messages)
+    ? body.messages.slice(-8)
+    : typeof body.message === 'string' && body.message.trim().length > 0
+      ? [{ role: 'user', content: body.message }]
+      : [];
   if (rawMessages.length === 0) {
     return Response.json({ ok: false, error: '请输入咨询内容。' }, { status: 400 });
   }

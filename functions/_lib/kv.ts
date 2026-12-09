@@ -236,13 +236,24 @@ export async function getToolDownloads(
       .filter((item): item is ToolDownloadItem => {
         if (!item || typeof item !== 'object') return false;
         const obj = item as Partial<ToolDownloadItem>;
-        return (
-          typeof obj.id === 'string' &&
-          typeof obj.name === 'string' &&
-          obj.name.trim().length > 0 &&
-          typeof obj.url === 'string' &&
-          isSafeHttpUrl(obj.url)
-        );
+        if (typeof obj.id !== 'string' || typeof obj.name !== 'string' || obj.name.trim().length === 0) {
+          return false;
+        }
+        const hasSingleUrl = typeof obj.url === 'string' && isSafeHttpUrl(obj.url);
+        const validPlatforms = Array.isArray(obj.platforms)
+          ? obj.platforms.filter(
+              (p): p is PlatformToolLink =>
+                Boolean(p) &&
+                typeof p === 'object' &&
+                (p.os === 'Windows' || p.os === 'macOS' || p.os === 'Linux' || p.os === 'Android') &&
+                typeof p.url === 'string' &&
+                isSafeHttpUrl(p.url)
+            )
+          : [];
+        if (validPlatforms.length > 0) {
+          obj.platforms = validPlatforms;
+        }
+        return hasSingleUrl || validPlatforms.length > 0;
       })
       .slice(0, 50);
   } catch {

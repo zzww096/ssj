@@ -41,8 +41,9 @@ export default function App() {
   const [hasPc, setHasPc] = useState(true);
   const [contact, setContact] = useState('');
   const [notes, setNotes] = useState('');
-  const [bookingResult, setBookingResult] = useState<{ bookingId?: string; querySecret?: string; aiReply?: string; error?: string } | null>(null);
+  const [bookingResult, setBookingResult] = useState<{ bookingId?: string; querySecret?: string; aiReply?: string; sentToTelegram?: boolean; error?: string } | null>(null);
   const [submittingBooking, setSubmittingBooking] = useState(false);
+  const [copiedBookingInfo, setCopiedBookingInfo] = useState(false);
 
   // Query status state
   const [queryIdInput, setQueryIdInput] = useState('');
@@ -50,6 +51,7 @@ export default function App() {
   const [queryResult, setQueryResult] = useState<any>(null);
   const [queryingStatus, setQueryingStatus] = useState(false);
   const [customerMsgInput, setCustomerMsgInput] = useState('');
+  const [customerMsgError, setCustomerMsgError] = useState('');
   const [sendingCustomerMsg, setSendingCustomerMsg] = useState(false);
 
   const apkUrl = '/downloads/game-assistant.apk';
@@ -75,19 +77,23 @@ export default function App() {
     });
   };
 
+  const loadTools = () => {
+    setToolsLoading(true);
+    fetch('/api/tools')
+      .then((res) => res.json())
+      .then((data: any) => {
+        if (data && Array.isArray(data.tools)) {
+          setTools(data.tools);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setToolsLoading(false));
+  };
+
   // Fetch tools from API
   useEffect(() => {
     if (activeTab === 'tools') {
-      setToolsLoading(true);
-      fetch('/api/tools')
-        .then((res) => res.json())
-        .then((data: any) => {
-          if (data && Array.isArray(data.tools)) {
-            setTools(data.tools);
-          }
-        })
-        .catch(() => {})
-        .finally(() => setToolsLoading(false));
+      loadTools();
     }
   }, [activeTab]);
 
@@ -96,14 +102,20 @@ export default function App() {
     if (!chatInput.trim() || chatLoading) return;
     const text = chatInput.trim();
     setChatInput('');
-    setChatMessages((prev) => [...prev, { role: 'user', text }]);
+    const nextHistory = [...chatMessages, { role: 'user' as const, text }];
+    setChatMessages(nextHistory);
     setChatLoading(true);
 
     try {
       const resp = await fetch('/api/ai-chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({
+          messages: nextHistory.slice(-8).map((m) => ({
+            role: m.role,
+            content: m.text,
+          })),
+        }),
       });
       const data = (await resp.json()) as { ok?: boolean; reply?: string; error?: string };
       if (data.ok && data.reply) {
@@ -147,15 +159,17 @@ export default function App() {
     }
   };
 
-  const handleQueryStatus = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!queryIdInput.trim() || !querySecretInput.trim() || queryingStatus) return;
+  const fetchBookingStatus = async (bookingId: string, secret: string) => {
+    const cleanId = bookingId.trim();
+    const cleanSecret = secret.trim();
+    if (!cleanId || !cleanSecret) return;
     setQueryingStatus(true);
     setQueryResult(null);
+    setCustomerMsgError('');
 
     try {
       const resp = await fetch(
-        `/api/booking-status?bookingId=${encodeURIComponent(queryIdInput.trim())}&secret=${encodeURIComponent(querySecretInput.trim())}`
+        `/api/booking-status?bookingId=${encodeURIComponent(cleanId)}&secret=${encodeURIComponent(cleanSecret)}`
       );
       const data = await resp.json();
       setQueryResult(data);
@@ -166,10 +180,17 @@ export default function App() {
     }
   };
 
+  const handleQueryStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (queryingStatus) return;
+    await fetchBookingStatus(queryIdInput, querySecretInput);
+  };
+
   const handleSendCustomerMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerMsgInput.trim() || !queryResult?.booking || sendingCustomerMsg) return;
     setSendingCustomerMsg(true);
+    setCustomerMsgError('');
 
     try {
       const resp = await fetch('/api/booking-status', {
@@ -185,9 +206,11 @@ export default function App() {
       if (data.ok && data.booking) {
         setQueryResult({ ok: true, booking: data.booking });
         setCustomerMsgInput('');
+      } else {
+        setCustomerMsgError(data.error || '发送留言失败，请稍后重试。');
       }
     } catch {
-      // ignore
+      setCustomerMsgError('网络请求失败，请检查连接后重试。');
     } finally {
       setSendingCustomerMsg(false);
     }
@@ -327,7 +350,7 @@ export default function App() {
                       type="text"
                       readOnly
                       value={fullDownloadUrl}
-                      className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-mono text-slate-800 w-full select-all focus:outline-none focus:border-orange-500 focus:bg-white transition-all"
+                      className="min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs font-mono text-slate-800 w-full select-all focus:outline-none focus:border-orange-500 focus:bg-white transition-all"
                     />
                     <button
                       onClick={() => copyToClipboard(fullDownloadUrl)}
@@ -350,7 +373,7 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="pt-2 flex items-center justify-center gap-6 text-xs text-slate-500 font-mono border-t border-slate-100">
+              <div className="pt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-500 font-mono border-t border-slate-100">
                 <div>📦 版本：{version}</div>
                 <div>⚡ 加速节点：Global CDN</div>
                 <div>🛡️ 安全校验：Verified</div>
@@ -362,13 +385,21 @@ export default function App() {
         {/* TAB 2: TOOLS DOWNLOAD */}
         {activeTab === 'tools' && (
           <div className="space-y-8 animate-fadeIn">
-            <div className="border-b border-slate-200 pb-6 flex items-center justify-between">
+            <div className="border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
                 <h2 className="text-3xl font-black text-slate-900 tracking-tight">玩机工具与驱动下载中心</h2>
                 <p className="text-slate-600 mt-2">
                   官方正版玩机工具包（ADB 调试包、Magisk、KernelSU、Shizuku、Hail 等）。
                 </p>
               </div>
+              <button
+                onClick={loadTools}
+                disabled={toolsLoading}
+                className="self-start sm:self-auto px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition-colors shadow-xs flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+              >
+                <span>🔄</span>
+                <span>{toolsLoading ? '刷新中…' : '刷新列表'}</span>
+              </button>
             </div>
 
             {toolsLoading ? (
@@ -551,6 +582,12 @@ export default function App() {
                         <div className="text-slate-600">
                           设备：{queryResult.booking.phoneModel}（{queryResult.booking.systemVersion}）
                         </div>
+                        {queryResult.booking.aiReply && (
+                          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 leading-relaxed">
+                            <span className="font-bold">AI 初判建议：</span>
+                            {queryResult.booking.aiReply}
+                          </div>
+                        )}
                         <div className="border-t border-slate-200 pt-2 space-y-1.5 max-h-36 overflow-y-auto">
                           {queryResult.booking.messages?.map((m: any) => (
                             <div key={m.id} className={`p-2 rounded-lg ${m.sender === 'admin' ? 'bg-orange-100/70 text-orange-900 border border-orange-200' : 'bg-white text-slate-800 border border-slate-200'}`}>
@@ -559,20 +596,23 @@ export default function App() {
                             </div>
                           ))}
                         </div>
+                        {customerMsgError && (
+                          <div className="text-red-600 text-[11px] font-medium">{customerMsgError}</div>
+                        )}
                         <form onSubmit={handleSendCustomerMessage} className="flex gap-2 pt-2">
                           <input
                             type="text"
                             value={customerMsgInput}
                             onChange={(e) => setCustomerMsgInput(e.target.value)}
                             placeholder="回复管理员..."
-                            className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
+                            className="flex-1 min-w-0 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-orange-500"
                           />
                           <button
                             type="submit"
                             disabled={sendingCustomerMsg}
-                            className="px-3 py-1.5 bg-orange-600 text-white rounded-lg font-medium text-xs hover:bg-orange-500 transition-colors"
+                            className="px-3 py-1.5 bg-orange-600 text-white rounded-lg font-medium text-xs hover:bg-orange-500 transition-colors shrink-0 disabled:opacity-50"
                           >
-                            发送
+                            {sendingCustomerMsg ? '发送中' : '发送'}
                           </button>
                         </form>
                       </>
@@ -602,26 +642,58 @@ export default function App() {
             </div>
 
             {bookingResult?.bookingId ? (
-              <div className="space-y-4 text-center py-4">
+              <div className="space-y-4 text-center py-2">
                 <div className="w-16 h-16 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl font-bold border border-emerald-200">
                   ✓
                 </div>
-                <h4 className="text-lg font-bold text-slate-900">预约提交成功！</h4>
+                <h4 className="text-lg font-bold text-slate-900">预约单已生成！</h4>
+                {bookingResult.error && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs text-left leading-relaxed">
+                    ⚠️ {bookingResult.error}
+                  </div>
+                )}
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-left space-y-2 text-xs font-mono">
-                  <div className="text-slate-700">预约单号：<span className="text-orange-600 font-bold">{bookingResult.bookingId}</span></div>
-                  <div className="text-slate-700">查询口令：<span className="text-amber-600 font-bold">{bookingResult.querySecret}</span></div>
-                  <p className="text-slate-500 pt-1">请妥善保存以上单号与口令，可随时在「AI 客服与预约」页查询进度。</p>
+                  <div className="text-slate-700">预约单号：<span className="text-orange-600 font-bold select-all">{bookingResult.bookingId}</span></div>
+                  <div className="text-slate-700">查询口令：<span className="text-amber-600 font-bold select-all">{bookingResult.querySecret}</span></div>
+                  <p className="text-slate-500 pt-1 font-sans">请妥善保存以上单号与口令，可随时在「AI 客服与预约」页查询进度。</p>
                 </div>
-                <button
-                  onClick={() => {
-                    setBookingOpen(false);
-                    setBookingResult(null);
-                    setActiveTab('ai');
-                  }}
-                  className="w-full py-3 bg-orange-600 hover:bg-orange-500 text-white font-semibold rounded-xl text-sm transition-colors shadow-sm shadow-orange-600/20"
-                >
-                  去查看预约进度
-                </button>
+                {bookingResult.aiReply && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-left space-y-1.5 text-xs">
+                    <div className="font-bold text-amber-900">🤖 AI 前置准备与初判建议：</div>
+                    <p className="text-amber-800 leading-relaxed whitespace-pre-line">{bookingResult.aiReply}</p>
+                  </div>
+                )}
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const creds = `预约单号：${bookingResult.bookingId}\n查询口令：${bookingResult.querySecret}`;
+                      navigator.clipboard.writeText(creds).then(() => {
+                        setCopiedBookingInfo(true);
+                        setTimeout(() => setCopiedBookingInfo(false), 2000);
+                      });
+                    }}
+                    className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 font-semibold rounded-xl text-xs sm:text-sm transition-colors"
+                  >
+                    {copiedBookingInfo ? '✓ 已复制单号口令' : '复制单号与口令'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextId = bookingResult.bookingId || '';
+                      const nextSecret = bookingResult.querySecret || '';
+                      setQueryIdInput(nextId);
+                      setQuerySecretInput(nextSecret);
+                      setBookingOpen(false);
+                      setBookingResult(null);
+                      setActiveTab('ai');
+                      fetchBookingStatus(nextId, nextSecret);
+                    }}
+                    className="flex-1 py-3 bg-orange-600 hover:bg-orange-500 text-white font-semibold rounded-xl text-xs sm:text-sm transition-colors shadow-sm shadow-orange-600/20"
+                  >
+                    去查看预约进度
+                  </button>
+                </div>
               </div>
             ) : (
               <form onSubmit={handleBookingSubmit} className="space-y-4">
@@ -652,7 +724,7 @@ export default function App() {
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-orange-500 focus:bg-white transition-colors"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">服务类型：</label>
                     <select
@@ -674,6 +746,17 @@ export default function App() {
                     >
                       <option value="false">未解锁 BL</option>
                       <option value="true">已解锁 BL</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">电脑环境：</label>
+                    <select
+                      value={String(hasPc)}
+                      onChange={(e) => setHasPc(e.target.value === 'true')}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-900 focus:outline-none focus:border-orange-500 focus:bg-white transition-colors"
+                    >
+                      <option value="true">有电脑及数据线</option>
+                      <option value="false">无电脑（纯手机）</option>
                     </select>
                   </div>
                 </div>
