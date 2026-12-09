@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Bot, Send, RotateCcw } from 'lucide-react';
 import { sendAiSupportChat } from '../utils/commandEngine';
 
@@ -27,6 +27,11 @@ export function AiSupportSection() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, sending]);
 
   const sendMessageText = async (text: string) => {
     const trimmed = text.trim();
@@ -177,6 +182,7 @@ export function AiSupportSection() {
                   </div>
                 </div>
               )}
+              <div ref={messagesEndRef} aria-hidden="true" />
             </div>
 
             {error && (
