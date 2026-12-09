@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 
-type TabType = 'assistant' | 'freeze' | 'tools' | 'ai';
+type TabType = 'assistant' | 'tools' | 'ai';
 
 interface PlatformToolLink {
   os: 'Windows' | 'macOS' | 'Linux' | 'Android';
@@ -77,7 +77,7 @@ export default function App() {
 
   // Fetch tools from API
   useEffect(() => {
-    if (activeTab === 'tools' || activeTab === 'freeze') {
+    if (activeTab === 'tools') {
       setToolsLoading(true);
       fetch('/api/tools')
         .then((res) => res.json())
@@ -223,16 +223,6 @@ export default function App() {
               🎮 游戏助手下载
             </button>
             <button
-              onClick={() => setActiveTab('freeze')}
-              className={`px-4 py-1.5 rounded-lg transition-all ${
-                activeTab === 'freeze'
-                  ? 'bg-orange-600 text-white shadow-sm font-semibold'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'
-              }`}
-            >
-              🛠️ 管理员推荐工具
-            </button>
-            <button
               onClick={() => setActiveTab('tools')}
               className={`px-4 py-1.5 rounded-lg transition-all ${
                 activeTab === 'tools'
@@ -264,27 +254,19 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Navigation bar (2x2 Grid, no horizontal scrolling) */}
-        <div className="md:hidden grid grid-cols-2 px-4 py-3 gap-2 border-t border-slate-200 bg-white">
+        {/* Mobile Navigation bar (3 columns, no horizontal scrolling) */}
+        <div className="md:hidden grid grid-cols-3 px-3 py-2.5 gap-1.5 border-t border-slate-200 bg-white">
           <button
             onClick={() => setActiveTab('assistant')}
-            className={`py-2 px-2.5 rounded-xl text-xs font-medium text-center truncate transition-all ${
+            className={`py-2 px-1 rounded-xl text-xs font-medium text-center truncate transition-all ${
               activeTab === 'assistant' ? 'bg-orange-600 text-white shadow-md font-semibold' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
             🎮 游戏助手
           </button>
           <button
-            onClick={() => setActiveTab('freeze')}
-            className={`py-2 px-2.5 rounded-xl text-xs font-medium text-center truncate transition-all ${
-              activeTab === 'freeze' ? 'bg-orange-600 text-white shadow-md font-semibold' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-          >
-            🛠️ 管理员推荐
-          </button>
-          <button
             onClick={() => setActiveTab('tools')}
-            className={`py-2 px-2.5 rounded-xl text-xs font-medium text-center truncate transition-all ${
+            className={`py-2 px-1 rounded-xl text-xs font-medium text-center truncate transition-all ${
               activeTab === 'tools' ? 'bg-orange-600 text-white shadow-md font-semibold' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
@@ -292,7 +274,7 @@ export default function App() {
           </button>
           <button
             onClick={() => setActiveTab('ai')}
-            className={`py-2 px-2.5 rounded-xl text-xs font-medium text-center truncate transition-all ${
+            className={`py-2 px-1 rounded-xl text-xs font-medium text-center truncate transition-all ${
               activeTab === 'ai' ? 'bg-orange-600 text-white shadow-md font-semibold' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
@@ -377,101 +359,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 2: ADMIN RECOMMENDED TOOLS */}
-        {activeTab === 'freeze' && (
-          <div className="space-y-8 animate-fadeIn">
-            <div className="border-b border-slate-200 pb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div>
-                <h2 className="text-3xl font-black text-slate-900 tracking-tight">管理员推荐工具</h2>
-                <p className="text-slate-600 mt-1 text-sm">
-                  由管理员精选推荐的玩机实用工具与必备驱动，一键直达高速下载。
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    setToolsLoading(true);
-                    fetch('/api/tools')
-                      .then((res) => res.json())
-                      .then((data: any) => {
-                        if (data && Array.isArray(data.tools)) setTools(data.tools);
-                      })
-                      .finally(() => setToolsLoading(false));
-                  }}
-                  className="px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition-colors shadow-xs flex items-center gap-1.5"
-                >
-                  <span>🔄</span>
-                  <span>刷新列表</span>
-                </button>
-              </div>
-            </div>
-
-            {toolsLoading ? (
-              <div className="text-center py-16 text-slate-500">正在获取管理员推荐工具…</div>
-            ) : tools.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-2xl p-16 text-center space-y-3 shadow-xs">
-                <div className="text-4xl text-slate-300">🛠️</div>
-                <h3 className="text-lg font-bold text-slate-800">暂无推荐工具</h3>
-                <p className="text-sm text-slate-500 max-w-md mx-auto">
-                  当前管理员暂未发布推荐工具，等待管理员编辑发布后将在此处实时展示。
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {tools.map((item) => {
-                  const links = item.platforms && item.platforms.length > 0
-                    ? item.platforms
-                    : (item.url ? [{ os: 'Windows' as const, url: item.url }] : []);
-
-                  return (
-                    <div key={item.id} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 flex flex-col justify-between shadow-xs hover:shadow-md transition-shadow">
-                      <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-full bg-orange-50 text-orange-600 border border-orange-200 text-xs font-semibold">推荐</span>
-                            <h3 className="font-bold text-slate-900 text-lg">{item.name}</h3>
-                          </div>
-                          <span className="text-xs font-mono text-slate-400 shrink-0">{item.updatedAt}</span>
-                        </div>
-                        <p className="text-sm text-slate-600 leading-relaxed">
-                          {item.description || '官方正版工具包，支持各系统独立下载。'}
-                        </p>
-                      </div>
-
-                      <div className="pt-4 border-t border-slate-100 space-y-2.5">
-                        <div className="text-xs font-medium text-slate-500">选择您的操作系统下载：</div>
-                        <div className="flex flex-wrap gap-2">
-                          {links.map((link, idx) => (
-                            <a
-                              key={idx}
-                              href={link.url}
-                              download
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="px-3.5 py-2 bg-slate-50 hover:bg-orange-600 hover:text-white text-slate-700 text-xs font-semibold rounded-xl transition-all border border-slate-200 flex items-center gap-1.5 shadow-xs"
-                            >
-                              <span>
-                                {link.os === 'Windows' && '💻'}
-                                {link.os === 'macOS' && '🍎'}
-                                {link.os === 'Linux' && '🐧'}
-                                {link.os === 'Android' && '🤖'}
-                              </span>
-                              <span>{link.os} 版</span>
-                              <span className="text-[10px] opacity-75">⬇️</span>
-                            </a>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* TAB 3: TOOLS DOWNLOAD */}
+        {/* TAB 2: TOOLS DOWNLOAD */}
         {activeTab === 'tools' && (
           <div className="space-y-8 animate-fadeIn">
             <div className="border-b border-slate-200 pb-6 flex items-center justify-between">
@@ -544,7 +432,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 4: AI SUPPORT & BOOKING STATUS */}
+        {/* TAB 3: AI SUPPORT & BOOKING STATUS */}
         {activeTab === 'ai' && (
           <div className="space-y-12 animate-fadeIn">
             <div className="border-b border-slate-200 pb-6">
