@@ -61,12 +61,13 @@ git push -u origin main
 用于保存 Telegram 管理员动态录入的备用 **Gemini API Key**、AI 调度模式及预约单进度数据：
 
 1. 在 Cloudflare Dashboard 左侧菜单 **Storage & Databases -> KV** 找到（或新建）你的 KV 命名空间，复制它的 **Namespace ID**（32 位字符串）。
-2. 打开仓库根目录的 `wrangler.toml`，取消底部 `[[kv_namespaces]]` 的注释并填入真实 ID：
+2. 本仓库的 `wrangler.toml` 底部 `[[kv_namespaces]]` 绑定**已经启用**，并已填入当前命名空间的真实 ID：
    ```toml
    [[kv_namespaces]]
    binding = "SETTINGS_KV"
-   id = "填入你复制的32位Namespace_ID"
+   id = "d1f2023c0f1343b7bf511f6e309f5b8d"
    ```
+   只有在你更换 KV 命名空间时，才需要把这里的 `id` 换成新命名空间的 ID；日常部署无需改动。
 3. 提交推送后，以后每次更新部署都会自动保持 `SETTINGS_KV` 绑定，**不会再被清空**。（`id` 只是命名空间资源编号，不是密钥，可安全写入 `wrangler.toml`；数据本身只有你账号下的 Worker 才能读写。）
 
 ### 4.3 配置 Telegram 管理员密钥（Settings -> Variables and Secrets）
