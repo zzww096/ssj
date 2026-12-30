@@ -1,0 +1,39 @@
+name: Publish APK Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'GameAssistant-*.apk'
+      - '.github/workflows/publish-apk.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-apk
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk="$(ls GameAssistant-*.apk | sort -V | tail -n 1)"
+          test -n "$apk"
+          version="$(echo "$apk" | sed -E 's/^GameAssistant-v([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          tag="apk-v${version}"
+          sha="$(sha256sum "$apk" | awk '{print $1}')"
+          notes="游戏助手 APK ${version}\n\n文件：${apk}\nSHA-256：${sha}\n提交：${GITHUB_SHA}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" --clobber
+          else
+            gh release create "$tag" "$apk" --title "游戏助手 APK v${version}" --notes "$notes"
+          fi
+          echo "Published $apk as $tag"
